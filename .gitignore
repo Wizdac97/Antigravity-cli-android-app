@@ -1,0 +1,26 @@
+# Secrets — never commit keys
+.env
+*.env
+env
+freellmapi-*
+*api-key*
+*apikey*
+*.keystore
+*.jks
+local.properties
+
+# Android / Gradle
+.gradle/
+build/
+app/build/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Node (FreeLLMAPI checkout lives outside this repo)
+node_modules/
+
+# OS / editor
+.DS_Store
+.idea/
+*.iml
