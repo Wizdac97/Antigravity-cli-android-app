@@ -416,10 +416,18 @@ index b3a4d7a..b09bd0a 100644
          const val EXTRA_AGENT = "selected_agent"
          private const val CHANNEL_ID = "runtime-setup"
 diff --git a/app/src/main/java/com/jarves/mh/ui/AgentScreen.kt b/app/src/main/java/com/jarves/mh/ui/AgentScreen.kt
-index 41d2161..75ba539 100644
+index 41d2161..d0aae32 100644
 --- a/app/src/main/java/com/jarves/mh/ui/AgentScreen.kt
 +++ b/app/src/main/java/com/jarves/mh/ui/AgentScreen.kt
-@@ -225,6 +225,8 @@ fun AgentScreen(
+@@ -187,6 +187,7 @@ internal fun formatAntigravityModelTier(id: String): String {
+         id.contains("gpt") -> stringResource(R.string.st_tier_open_source)
+         id.contains("-pro") -> stringResource(R.string.st_tier_pro_reasoning)
+         geminiMajor != null && geminiMajor >= 4 -> stringResource(R.string.agent_recommended)
++        id.contains("gemini 4", ignoreCase = true) -> stringResource(R.string.agent_recommended)
+         id.contains("3.8") -> stringResource(R.string.agent_recommended)
+         id.contains("3.6") -> stringResource(R.string.st_tier_stable)
+         else -> ""
+@@ -225,6 +226,8 @@ fun AgentScreen(
      onRefreshAntigravityModels: () -> Unit = {},
      onSetAntigravityModel: (String) -> Unit = {},
      onSetAntigravityEffort: (String) -> Unit = {},
@@ -428,18 +436,20 @@ index 41d2161..75ba539 100644
      onOpenMcpServers: () -> Unit = {},
  ) {
      val scope = rememberCoroutineScope()
-@@ -285,8 +287,9 @@ fun AgentScreen(
+@@ -285,8 +288,10 @@ fun AgentScreen(
          }
      }
  
 -    val antigravityModelList = remember(state.antigravityModels) {
+-        if (state.antigravityModels.isNotEmpty()) state.antigravityModels
 +    val antigravityModelList = remember(state.antigravityModels, state.antigravityApiKeyConfigured) {
-         if (state.antigravityModels.isNotEmpty()) state.antigravityModels
++        val usableModels = state.antigravityModels.filterNot(::isBareAntigravityEffortModel)
++        if (usableModels.isNotEmpty()) usableModels
 +        else if (state.antigravityApiKeyConfigured) com.jarves.mh.runtime.ANTIGRAVITY_API_KEY_FALLBACK_MODELS
          else listOf(
              "gemini-3.8-flash-high",
              "gemini-3.8-flash-medium",
-@@ -374,7 +377,7 @@ fun AgentScreen(
+@@ -374,7 +379,7 @@ fun AgentScreen(
      val (dot, label, pillBg) = if (isAntigravity) {
          when {
              antigravityTesting -> Triple(PocketOrange, stringResource(R.string.agent_status_testing), PocketOrange.copy(alpha = 0.13f))
@@ -448,7 +458,7 @@ index 41d2161..75ba539 100644
                  Triple(MaterialTheme.colorScheme.error, stringResource(R.string.agent_status_attention), MaterialTheme.colorScheme.error.copy(alpha = 0.12f))
              else -> Triple(Color(0xFF58C9A3), stringResource(R.string.agent_status_online), Color(0xFF58C9A3).copy(alpha = 0.13f))
          }
-@@ -1036,6 +1039,8 @@ fun AgentScreen(
+@@ -1036,6 +1041,8 @@ fun AgentScreen(
                          onRefreshModels = onRefreshAntigravityModels,
                          onOpenModelSheet = { showAntigravityModelSheet = true },
                          onSetEffort = onSetAntigravityEffort,
@@ -457,7 +467,7 @@ index 41d2161..75ba539 100644
                          onTest = onPing,
                      )
                  } else {
-@@ -1253,10 +1258,16 @@ private fun AgentAntigravityCard(
+@@ -1253,10 +1260,16 @@ private fun AgentAntigravityCard(
      onRefreshModels: () -> Unit,
      onOpenModelSheet: () -> Unit,
      onSetEffort: (String) -> Unit,
@@ -474,7 +484,7 @@ index 41d2161..75ba539 100644
  
      Surface(
          color = MaterialTheme.colorScheme.surface,
-@@ -1268,95 +1279,156 @@ private fun AgentAntigravityCard(
+@@ -1268,95 +1281,156 @@ private fun AgentAntigravityCard(
              Modifier.padding(16.dp),
              verticalArrangement = Arrangement.spacedBy(14.dp),
          ) {
@@ -702,7 +712,7 @@ index 41d2161..75ba539 100644
                  HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
  
                  // Active Intelligence Model Tile
-@@ -1526,7 +1598,7 @@ private fun AgentAntigravityCard(
+@@ -1526,7 +1600,7 @@ private fun AgentAntigravityCard(
                  }
              }
  
@@ -712,7 +722,7 @@ index 41d2161..75ba539 100644
                      onClick = onTest,
                      enabled = state.apiPingStatus != ApiPingStatus.PINGING,
 diff --git a/app/src/main/java/com/jarves/mh/ui/MainViewModel.kt b/app/src/main/java/com/jarves/mh/ui/MainViewModel.kt
-index fe4ecf6..56beec1 100644
+index fe4ecf6..5444f09 100644
 --- a/app/src/main/java/com/jarves/mh/ui/MainViewModel.kt
 +++ b/app/src/main/java/com/jarves/mh/ui/MainViewModel.kt
 @@ -54,10 +54,16 @@ import com.jarves.mh.runtime.ClaudeRuntimeBridge
@@ -732,7 +742,58 @@ index fe4ecf6..56beec1 100644
  import com.jarves.mh.runtime.NativeSpawnProcess
  import com.jarves.mh.runtime.WorkspaceGit
  import com.jarves.mh.runtime.WorkspaceGitDiff
-@@ -394,6 +400,8 @@ data class AppUiState(
+@@ -241,14 +247,49 @@ internal fun sanitizeTerminalOutput(text: String): String = text
+ 
+ private val ANTIGRAVITY_MODEL_EFFORT = Regex("^(.*)-(low|medium|high|xhigh)$")
+ 
++/** Current agy lists display names such as `Gemini 4 Neon (High)`; the whole name is the --model value. */
++private val ANTIGRAVITY_DISPLAY_MODEL_EFFORT =
++    Regex("^(.+\\S)\\s+\\((low|medium|high|xhigh)\\)$", RegexOption.IGNORE_CASE)
++
++private val ANTIGRAVITY_BARE_EFFORTS = setOf("low", "medium", "high", "xhigh")
++
++/** True for a bare effort word mistakenly cached/parsed as a model name (e.g. "High"). */
++internal fun isBareAntigravityEffortModel(model: String): Boolean =
++    model.trim().lowercase() in ANTIGRAVITY_BARE_EFFORTS
++
++private fun antigravityDisplayEffortLabel(effort: String): String = when (effort.lowercase()) {
++    "low" -> "Low"
++    "medium" -> "Medium"
++    "high" -> "High"
++    "xhigh" -> "XHigh"
++    else -> effort
++}
++
+ private fun antigravityEffortFromModel(model: String): String? =
+-    ANTIGRAVITY_MODEL_EFFORT.matchEntire(model)?.groupValues?.get(2)
++    ANTIGRAVITY_DISPLAY_MODEL_EFFORT.matchEntire(model.trim())?.groupValues?.get(2)?.lowercase()
++        ?: ANTIGRAVITY_MODEL_EFFORT.matchEntire(model)?.groupValues?.get(2)
+ 
+ internal fun antigravityModelWithEffort(model: String, effort: String): String? {
++    ANTIGRAVITY_DISPLAY_MODEL_EFFORT.matchEntire(model.trim())?.let { match ->
++        return "${match.groupValues[1]} (${antigravityDisplayEffortLabel(effort)})"
++    }
+     val match = ANTIGRAVITY_MODEL_EFFORT.matchEntire(model) ?: return null
+     return "${match.groupValues[1]}-$effort"
+ }
+ 
++/**
++ * Returns the full display name when a line is `Name (Effort)` with no slug ID in front,
++ * e.g. `Gemini 4 Neon (High)`. Lines like `gemini-4-argon-high  Gemini 4 Argon (High)`
++ * keep their slug ID and return null here.
++ */
++internal fun antigravityDisplayModelName(line: String): String? {
++    val match = ANTIGRAVITY_DISPLAY_MODEL_EFFORT.matchEntire(line.trim()) ?: return null
++    val name = match.groupValues[1].trim()
++    val firstToken = name.split(Regex("\\s+"), limit = 2).first()
++    if (firstToken.contains('-') || firstToken.contains('/')) return null
++    return line.trim()
++}
++
+ private data class ProjectTerminalSnapshot(
+     val lines: List<TerminalOutputLine> = emptyList(),
+     val cwd: String = "/workspace",
+@@ -394,6 +435,8 @@ data class AppUiState(
      val agentUpdateTotalBytes: Long? = null,
      val agentUpdateBytesPerSecond: Long? = null,
      val antigravityAuth: AntigravityAuthState = AntigravityAuthState(),
@@ -741,7 +802,7 @@ index fe4ecf6..56beec1 100644
      val antigravityModel: String = "",
      val antigravityEffort: String = "high",
      val antigravityModels: List<String> = emptyList(),
-@@ -448,6 +456,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+@@ -448,6 +491,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
          saveConversationId = { projectId, id ->
              _state.value.activeChatId?.let { preferences.saveAgentConversation(AgentKind.ANTIGRAVITY, projectId, it, id) }
          },
@@ -750,7 +811,7 @@ index fe4ecf6..56beec1 100644
      )
      private val agentRegistry = AgentRegistry.builtIns(claudeRuntime, dshRuntime, antigravityRuntime)
      private fun activeRuntime(): com.jarves.mh.runtime.RuntimeBridge = agentRegistry.require(_state.value.agentKind).runtime
-@@ -496,12 +506,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+@@ -496,13 +541,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
          preferences.antigravitySignedIn,
          preferences.antigravityAccountEmail,
      ) { signedIn, email ->
@@ -763,22 +824,45 @@ index fe4ecf6..56beec1 100644
          preferences.antigravitySignedIn = signedIn
          preferences.antigravityAccountEmail = email.orEmpty()
 -        if (!signedIn) preferences.clearAgentConversations(AgentKind.ANTIGRAVITY)
+-    }
 +        if (!signedIn && !vault.contains(FREELLMAPI_PROVIDER_ID)) {
 +            preferences.clearAgentConversations(AgentKind.ANTIGRAVITY)
 +        }
-     }
++    }
++    // Older builds cached bare effort words ("High", ...) as model names; drop them and
++    // force a refresh so an update does not stay stuck with the broken list/selection.
++    private val initialAntigravityModels = preferences.antigravityModels
++        .filterNot(::isBareAntigravityEffortModel)
++        .also { cleaned ->
++            if (cleaned.size != preferences.antigravityModels.size ||
++                isBareAntigravityEffortModel(preferences.antigravityModel)
++            ) {
++                preferences.antigravityModels = cleaned
++                if (isBareAntigravityEffortModel(preferences.antigravityModel)) {
++                    preferences.antigravityModel = ""
++                }
++                preferences.antigravityModelsRefreshedMillis = 0L
++            }
++        }
++    private val initialAntigravityModel = preferences.antigravityModel
++        .takeUnless(::isBareAntigravityEffortModel).orEmpty()
      private val _state = MutableStateFlow(
          AppUiState(
-@@ -519,6 +533,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+             startupMessage = str(R.string.vm_checking_device),
+@@ -519,8 +585,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                  message = preferences.antigravityAccountEmail.takeIf(String::isNotBlank)?.let { str(R.string.vm_connected_as, it) },
                  accountEmail = preferences.antigravityAccountEmail.takeIf(String::isNotBlank),
              ),
+-            antigravityModel = preferences.antigravityModel,
+-            antigravityModels = preferences.antigravityModels,
 +            antigravityApiKeyConfigured = vault.contains(FREELLMAPI_PROVIDER_ID),
 +            antigravityBaseUrl = preferences.antigravityBaseUrl,
-             antigravityModel = preferences.antigravityModel,
-             antigravityModels = preferences.antigravityModels,
++            antigravityModel = initialAntigravityModel,
++            antigravityModels = initialAntigravityModels,
              antigravityEffort = preferences.antigravityEffort,
-@@ -618,11 +634,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+             themeMode = runCatching { com.jarves.mh.ui.theme.AppThemeMode.valueOf(preferences.themeMode.uppercase()) }
+                 .getOrDefault(com.jarves.mh.ui.theme.AppThemeMode.DARK),
+@@ -618,11 +686,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
              antigravityAuthController.state.collect { auth ->
                  val previous = _state.value.antigravityAuth
                  val signedIn = auth.status == AntigravityAuthStatus.SIGNED_IN
@@ -793,7 +877,7 @@ index fe4ecf6..56beec1 100644
                          updated
                      } else {
                          updated.copy(
-@@ -632,7 +649,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+@@ -632,7 +701,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                          )
                      }
                  }
@@ -802,7 +886,7 @@ index fe4ecf6..56beec1 100644
                      refreshAntigravityModels(quiet = true)
                  }
                  auth.authorizationUrl?.takeIf { it != lastOpenedAntigravityAuthUrl }?.let { url ->
-@@ -647,7 +664,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+@@ -647,7 +716,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                  }
              }
          }
@@ -812,7 +896,7 @@ index fe4ecf6..56beec1 100644
              installer.requiredAntigravityUpdate() == null
          ) {
              viewModelScope.launch { antigravityAuthController.beginLogin() }
-@@ -2501,14 +2519,66 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+@@ -2501,14 +2571,66 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
          autoPingApi()
      }
  
@@ -880,7 +964,7 @@ index fe4ecf6..56beec1 100644
      /** Finishes first run without a provider so it can be configured later from Settings. */
      fun skipOnboarding() {
          preferences.onboardingComplete = true
-@@ -2791,19 +2861,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+@@ -2791,19 +2913,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
  
      fun refreshAntigravityModels(quiet: Boolean = false) {
          val auth = _state.value.antigravityAuth
@@ -907,7 +991,7 @@ index fe4ecf6..56beec1 100644
                      listOf(com.jarves.mh.runtime.RuntimeInstaller.AGY_GUEST_PATH, "models"),
                      guestWorkspacePath = "/workspace/antigravity-models",
                      emulateHardLinks = false,
-@@ -2819,20 +2894,45 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+@@ -2819,20 +2946,45 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                  }
                  val exitCode = process.waitFor()
                  val output = (process as? NativeSpawnProcess)?.outputFile?.readTailText(MAX_PROCESS_OUTPUT_BYTES).orEmpty()
@@ -963,7 +1047,15 @@ index fe4ecf6..56beec1 100644
                  _state.update { current ->
                      result.fold(
                          onSuccess = { models ->
-@@ -2853,6 +2953,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+@@ -2842,6 +2994,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+                             )?.takeIf(models::contains)
+                             val selected = preferred
+                                 ?: current.antigravityModel.takeIf(models::contains)
++                                ?: models.firstOrNull { antigravityEffortFromModel(it) == "high" }
+                                 ?: models.first()
+                             val selectedEffort = antigravityEffortFromModel(selected) ?: current.antigravityEffort
+                             preferences.antigravityModel = selected
+@@ -2853,6 +3006,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                  antigravityModels = models,
                                  antigravityModel = selected,
                                  antigravityEffort = selectedEffort,
@@ -975,16 +1067,22 @@ index fe4ecf6..56beec1 100644
                              )
                          },
                          onFailure = { error -> current.copy(
-@@ -2870,7 +2975,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+@@ -2870,9 +3028,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
  
      /** Refreshes the account's Antigravity models at most once a day in the background. */
      private fun refreshAntigravityModelsIfStale() {
 -        if (!preferences.antigravitySignedIn) return
 +        if (!preferences.antigravitySignedIn && !vault.contains(FREELLMAPI_PROVIDER_ID)) return
          val age = System.currentTimeMillis() - preferences.antigravityModelsRefreshedMillis
-         if (preferences.antigravityModels.isEmpty() || age > ANTIGRAVITY_MODELS_MAX_AGE_MS) {
+-        if (preferences.antigravityModels.isEmpty() || age > ANTIGRAVITY_MODELS_MAX_AGE_MS) {
++        if (preferences.antigravityModels.isEmpty() || age > ANTIGRAVITY_MODELS_MAX_AGE_MS ||
++            preferences.antigravityModels.any(::isBareAntigravityEffortModel) ||
++            isBareAntigravityEffortModel(preferences.antigravityModel)
++        ) {
              refreshAntigravityModels(quiet = true)
-@@ -3113,7 +3218,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+         }
+     }
+@@ -3113,7 +3274,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      fun testAntigravityConnection() {
          if (_state.value.agentKind != AgentKind.ANTIGRAVITY || _state.value.agentUpdating == AgentKind.ANTIGRAVITY) return
          if (_state.value.apiPingStatus == ApiPingStatus.PINGING) return
@@ -993,7 +1091,7 @@ index fe4ecf6..56beec1 100644
              _state.update {
                  it.copy(
                      apiPingStatus = ApiPingStatus.FAILED,
-@@ -3142,6 +3247,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+@@ -3142,6 +3303,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
  
      private fun helloFailureMessage(raw: String): String {
          val value = raw.replace(Regex("\\s+"), " ").trim()
@@ -1003,7 +1101,7 @@ index fe4ecf6..56beec1 100644
          return when {
              value.contains("not installed", true) -> str(R.string.vm_antigravity_cli_missing)
              value.contains("sign-in", true) || value.contains("not signed in", true) ||
-@@ -4937,8 +5045,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+@@ -4937,8 +5101,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
              _state.update { it.copy(toastMessage = it.agentUpdateMessage) }
              return
          }
@@ -1013,7 +1111,7 @@ index fe4ecf6..56beec1 100644
              _state.update { it.copy(toastMessage = str(R.string.vm_antigravity_signin_before_task)) }
              return
          }
-@@ -5247,6 +5354,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+@@ -5247,6 +5410,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                  _state.value.isRunning &&
                  (_state.value.activeSessionId == null || _state.value.activeSessionId == event.sessionId)
          if (event is RuntimeEvent.SessionFailed && _state.value.agentKind == AgentKind.ANTIGRAVITY &&
@@ -1021,7 +1119,7 @@ index fe4ecf6..56beec1 100644
              event.reason == com.jarves.mh.runtime.ANTIGRAVITY_SIGN_IN_MESSAGE) {
              // Only a confirmed sign-in failure clears the saved account; quota or model
              // errors that merely mention authentication no longer sign the user out (#95).
-@@ -5676,7 +5784,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+@@ -5676,7 +5840,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
          private const val MEMORY_PRESSURE_TERMINAL_LINES = 20
          private const val MEMORY_PRESSURE_LOGCAT_LINES = 500
          private const val MEMORY_PRESSURE_TEXT_CHARS = 64 * 1024
@@ -1030,10 +1128,20 @@ index fe4ecf6..56beec1 100644
          private const val MAX_ATTACHMENTS_PER_MESSAGE = 5
          private const val MAX_PROCESS_OUTPUT_BYTES = 512 * 1024
          private const val ANTIGRAVITY_MODELS_TIMEOUT_MS = 90_000L
-@@ -5711,6 +5819,23 @@ internal fun parseAntigravityModelList(lines: Sequence<String>): List<String> {
-     }.distinct().toList()
- }
- 
+@@ -5704,9 +5868,34 @@ internal fun parseAntigravityModelList(lines: Sequence<String>): List<String> {
+     return lines.mapNotNull { raw ->
+         val line = raw.trim().trimStart('*', '-', '•', '>', '·', ' ', '\t').trim()
+         if (line.isEmpty() || line.endsWith(":") || line.startsWith("error", ignoreCase = true)) return@mapNotNull null
+-        inParentheses.find(line)?.groupValues?.get(1)?.takeIf { it.contains('-') }
++        antigravityDisplayModelName(line)
++            ?: inParentheses.find(line)?.groupValues?.get(1)
++                ?.takeIf { it.contains('-') && !isBareAntigravityEffortModel(it) }
++            ?: line.split(Regex("\\s+"), limit = 2).first().takeIf { token ->
++                id.matches(token) && token.contains('-') && !isBareAntigravityEffortModel(token)
++            }
++    }.distinct().toList()
++}
++
 +/** Accepts FreeLLMAPI model IDs (including `auto` and slash/colon-qualified IDs) from `agy models`. */
 +internal fun parseAntigravityApiKeyModelList(lines: Sequence<String>): List<String> {
 +    val id = Regex("[A-Za-z0-9][A-Za-z0-9._:/-]*[A-Za-z0-9]")
@@ -1044,16 +1152,19 @@ index fe4ecf6..56beec1 100644
 +        if (line.isEmpty() || line.endsWith(":") || line.startsWith("error", ignoreCase = true)) return@mapNotNull null
 +        val firstLower = line.split(Regex("\\s+"), limit = 2).first().lowercase()
 +        if (firstLower in skipWords) return@mapNotNull null
-+        inParentheses.find(line)?.groupValues?.get(1)
-+            ?: line.split(Regex("\\s+"), limit = 2).first().takeIf { token ->
-+                token.equals("auto", ignoreCase = true) || (id.matches(token) && (token.contains('-') || token.contains('/') || token.contains(':')))
-+            }
-+    }.distinct().toList()
-+}
-+
- /** Bash script for the Files tab's "Commit & push" action. [message] is quoted safely. */
- internal fun gitCommitAndPushScript(message: String, ghPath: String): String {
-     val quotedMessage = "'" + message.replace("'", "'\\''") + "'"
++        // Current agy prints display names like `Gemini 4 Neon (High)`; the whole
++        // line is the --model value. Extracting "(High)" alone produced bare
++        // effort words as models and agy rejected them.
++        antigravityDisplayModelName(line)
++            ?: inParentheses.find(line)?.groupValues?.get(1)
++                ?.takeIf { !isBareAntigravityEffortModel(it) }
+             ?: line.split(Regex("\\s+"), limit = 2).first().takeIf { token ->
+-                id.matches(token) && token.contains('-')
++                !isBareAntigravityEffortModel(token) &&
++                    (token.equals("auto", ignoreCase = true) || (id.matches(token) && (token.contains('-') || token.contains('/') || token.contains(':'))))
+             }
+     }.distinct().toList()
+ }
 diff --git a/app/src/main/java/com/jarves/mh/ui/PocketDevApp.kt b/app/src/main/java/com/jarves/mh/ui/PocketDevApp.kt
 index 649d01d..1558c63 100644
 --- a/app/src/main/java/com/jarves/mh/ui/PocketDevApp.kt
@@ -1272,10 +1383,10 @@ index efd9654..3685aef 100644
      <!-- Navigation / Bottom Tabs -->
      <string name="tab_projects">Projects</string>
 diff --git a/app/src/test/java/com/jarves/mh/runtime/AntigravityBridgeTest.kt b/app/src/test/java/com/jarves/mh/runtime/AntigravityBridgeTest.kt
-index ef7ac49..7a47911 100644
+index ef7ac49..ee08ca5 100644
 --- a/app/src/test/java/com/jarves/mh/runtime/AntigravityBridgeTest.kt
 +++ b/app/src/test/java/com/jarves/mh/runtime/AntigravityBridgeTest.kt
-@@ -237,4 +237,78 @@ class AntigravityBridgeTest {
+@@ -237,4 +237,110 @@ class AntigravityBridgeTest {
          // agy prints this, ignores --conversation and continues on its own.
          assertTrue(!isStaleAntigravityConversation("warning: conversation \"0f0e6a52\" not found"))
      }
@@ -1351,6 +1462,61 @@ index ef7ac49..7a47911 100644
 +        assertEquals(
 +            listOf("auto", "gemini-3.1-pro-low", "google/gemini-2.5-flash"),
 +            com.jarves.mh.ui.parseAntigravityApiKeyModelList(output.lineSequence()),
++        )
++    }
++
++    @Test
++    fun `api-key model list parser keeps full display names with effort`() {
++        // Real `agy models` output on device (2026-12-25): display names, no slug IDs.
++        // Extracting only "(High)" produced bare effort words as models, which agy rejects.
++        val output = """
++            Available models:
++            Gemini 4 Neon (High)
++            Gemini 4 Neon (XHigh)
++            Gemini 4 Carbon (Medium)
++            Gemini 3.8 Flash (High)
++            High
++        """.trimIndent()
++        val models = com.jarves.mh.ui.parseAntigravityApiKeyModelList(output.lineSequence())
++        assertEquals(
++            listOf(
++                "Gemini 4 Neon (High)",
++                "Gemini 4 Neon (XHigh)",
++                "Gemini 4 Carbon (Medium)",
++                "Gemini 3.8 Flash (High)",
++            ),
++            models,
++        )
++        assertTrue(models.none { it in setOf("Low", "Medium", "High", "XHigh") })
++    }
++
++    @Test
++    fun `display model name is passed whole without conflicting effort`() {
++        val command = antigravityCommand("Gemini 4 Neon (High)", "high", null)
++        assertTrue(command.containsAll(listOf("--model", "Gemini 4 Neon (High)")))
++        assertTrue("--effort" !in command)
++    }
+ }
+diff --git a/app/src/test/java/com/jarves/mh/runtime/AntigravitySignInFixesTest.kt b/app/src/test/java/com/jarves/mh/runtime/AntigravitySignInFixesTest.kt
+index 508df37..4a40b7a 100644
+--- a/app/src/test/java/com/jarves/mh/runtime/AntigravitySignInFixesTest.kt
++++ b/app/src/test/java/com/jarves/mh/runtime/AntigravitySignInFixesTest.kt
+@@ -105,4 +105,18 @@ class AntigravitySignInFixesTest {
+             parseAntigravityModelList(output.lineSequence()),
+         )
+     }
++
++    @Test
++    fun `model list parser keeps display names when agy prints no slug ids`() {
++        val output = """
++            Available models:
++            Gemini 4 Neon (High)
++            Gemini 4 Neon (Low)
++            Gemini 3.8 Flash (High)
++        """.trimIndent()
++        assertEquals(
++            listOf("Gemini 4 Neon (High)", "Gemini 4 Neon (Low)", "Gemini 3.8 Flash (High)"),
++            parseAntigravityModelList(output.lineSequence()),
 +        )
 +    }
  }
