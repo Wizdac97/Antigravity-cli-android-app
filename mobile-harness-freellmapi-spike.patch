@@ -1004,19 +1004,19 @@ index fe4ecf6..56beec1 100644
              value.contains("not installed", true) -> str(R.string.vm_antigravity_cli_missing)
              value.contains("sign-in", true) || value.contains("not signed in", true) ||
 @@ -3776,14 +3884,19 @@
-                            } else {
-                                delay(100)
-                            }
-                        }
-                        val exit = process.waitFor()
-                        check(exit == 0) {
-                            sanitizeTerminalOutput(captured.toString()).lineSequence().lastOrNull { it.isNotBlank() }
-                                ?: str(R.string.vm_github_signin_failed_exit, exit)
-                        }
-                    } finally {
-                        githubAuthProcess = null
-                        outputFile.delete()
-                    }
+                             } else {
+                                 delay(100)
+                             }
+                         }
+                         val exit = process.waitFor()
+                         check(exit == 0) {
+                             sanitizeTerminalOutput(captured.toString()).lineSequence().lastOrNull { it.isNotBlank() }
+                                 ?: str(R.string.vm_github_signin_failed_exit, exit)
+                         }
+                     } finally {
+                         githubAuthProcess = null
+                         outputFile.delete()
+                     }
 -                    githubAccountLogin() ?: error(str(R.string.vm_github_account_unknown))
 +                    val login = githubAccountLogin() ?: error(str(R.string.vm_github_account_unknown))
 +                    val (setupExit, setupOutput) = runGitHubCli(listOf("auth", "setup-git"))
