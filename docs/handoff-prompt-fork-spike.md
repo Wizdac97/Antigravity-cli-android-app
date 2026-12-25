@@ -5,6 +5,20 @@ local FreeLLMAPI pool instead of a Google account. Read everything
 below before writing code. Do not re-derive what is already proven,
 and do not expand scope beyond the spike.
 
+## Repository links (start here)
+
+- **The user's private project repo:**
+  https://github.com/Wizdac97/Antigravity-cli-android-app
+  (private, personal use only — Phase 0 evidence, spike plan, and
+  this prompt at `docs/handoff-prompt-fork-spike.md`:
+  https://github.com/Wizdac97/Antigravity-cli-android-app/blob/main/docs/handoff-prompt-fork-spike.md
+  — you need the user to grant you access; never make it public)
+- **Mobile Harness, the app to fork:**
+  https://github.com/techjarves/Mobile-Harness
+  (public, MIT licensed — clone this as the base; do not use
+  GitHub's fork button into a public repo, copy the code into the
+  private project instead)
+
 ## Who this is for / purpose of the app
 
 - One user only ("wizi"), personal use, not for publishing or sale.
