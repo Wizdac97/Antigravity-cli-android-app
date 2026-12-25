@@ -1,42 +1,59 @@
 # Handoff / current status
 
-Last updated: 2026-12-24
+Last updated: 2026-12-25
 
-## Done and verified
+## Phase 0 core proof: DONE on the POCO X7 Pro
 
-- Repository created by wizi: `Wizdac97/Antigravity-cli-android-app`
-  (private, personal use only).
-- Muse verified GitHub access with a read: the repository was confirmed
-  empty (GitHub 409 "Git Repository is empty"), then the Phase 0 scaffold
-  was pushed to `main` and read back from GitHub.
-- Scaffold commit on GitHub: `10b755b79723cf1060c70aa5858fd90fef8c0606`
-  ("Phase 0 scaffold: architecture, Termux proof-of-concept, master prompt").
-  GitHub also created a separate "Initial commit" during initialization;
-  the scaffold README replaced the generated one.
-- Contents live on GitHub: `README.md`, `.gitignore`,
-  `docs/MASTER-PROMPT.md`, `docs/architecture.md`,
-  `docs/proof-of-concept.md`, `scripts/termux/01..05`.
-- Note: snapshot pushes do not preserve executable bits. Run scripts with
-  `bash scripts/termux/<name>.sh`, or `chmod +x` them after cloning.
+Full evidence in `docs/phase-0-results.md`. Summary:
+
+- Classic F-Droid Termux (Play Store build removed — no mirrors, own
+  signing key, downloads reset). Base packages installed: git 2.98,
+  Node 24.24, Python 3.14, clang 21, patchelf, curl, make.
+- `agy 1.5.18` installed via Aarstad/agy-termux-musl after joint
+  inspection of `install.sh`; runs natively in Termux.
+- FreeLLMAPI installed (797 npm packages), dashboard localhost:5173,
+  API localhost:3001. Run it with wake lock + nohup background start;
+  foreground run died on app switch (HyperOS).
+- `agy` in Gemini API-key mode (`modelProvider: gemini`,
+  `GOOGLE_GEMINI_BASE_URL=http://localhost:3001`, unified key in
+  `~/.config/agy-freellm/env` chmod 600). No Google sign-in, no plan
+  quota. Chat + agent task with file-write and shell tool calls
+  completed through the pool ("Phase 0 proof works").
+- Pool needs real keys: no-key-only stalled mid-task ("Model
+  unavailable"); Google AI Studio + OpenRouter keys added by wizi,
+  both healthy, retry recovered.
+- Security notes: first unified key was exposed in a screenshot and
+  regenerated (dead). FreeLLMAPI API binds `[::]:3001` — lock to
+  localhost, avoid untrusted Wi-Fi while running.
 
 ## Not done yet (do not claim otherwise)
 
-- Nothing has been installed or tested on the POCO X7 Pro yet: no Termux
-  setup, no `agy`, no FreeLLMAPI, no provider keys, no endpoint test.
-- Whether `agy --hub` (localhost:4400) honors API-key mode + custom
-  endpoint like the terminal CLI is still unverified.
-- No wrapper-app code exists yet. Phase 1 starts only after Phase 0 proof.
+- Dashboard activity check: which provider served each `agy` request.
+- Longer multi-file task; screen-off 10+ min survival test.
+- `agy --hub` (localhost:4400) in API-key/custom-endpoint mode —
+  unverified; decides Phase 1 UI.
+- Model pinning for the Gemini 3.1 Pro (Low) name `agy` requests.
+- No wrapper-app code yet. Phase 1 after the items above.
 
-## Next step — Phase 0, step 1 (on the phone)
+## How to run it today (on the phone)
 
-1. Install Termux from F-Droid or GitHub releases (not the Play Store build).
-2. HyperOS: Settings → Apps → Termux → Battery → Unrestricted; allow
-   background/autostart if prompted.
-3. Open Termux and report back: `uname -m` output and Termux version.
-4. Then decide together on the third-party `agy` Termux installer
-   (inspect-then-decide, one by one; no blind `curl | bash`). Nothing
-   third-party gets run on the phone without wizi's explicit approval
-   for that item.
+```bash
+# Terminal 1 / background: FreeLLMAPI
+cd ~/freellmapi
+termux-wake-lock
+nohup npm run dev > ~/freellmapi.log 2>&1 &
 
-Full Phase 0 plan: `docs/proof-of-concept.md`.
-Results will be recorded in `docs/phase-0-results.md` once tested.
+# Terminal 2: Antigravity through the pool
+source ~/.config/agy-freellm/env
+~/agy-termux-musl/agy
+```
+
+Dashboard: `http://localhost:5173` (provider keys, health, activity).
+
+## Repo notes
+
+- Private repo `Wizdac97/Antigravity-cli-android-app`, personal use only.
+- Snapshot pushes do not preserve executable bits. Run scripts with
+  `bash scripts/termux/<name>.sh`, or `chmod +x` them after cloning.
+- Keys never in chat, repo, logs, or screenshots. Inspect third-party
+  installers together before running; wizi decides per item.
