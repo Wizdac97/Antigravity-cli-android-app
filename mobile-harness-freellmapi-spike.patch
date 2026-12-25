@@ -1003,7 +1003,11 @@ index fe4ecf6..56beec1 100644
          return when {
              value.contains("not installed", true) -> str(R.string.vm_antigravity_cli_missing)
              value.contains("sign-in", true) || value.contains("not signed in", true) ||
-@@ -3789,1 +3897,6 @@
+@@ -3785,5 +3893,10 @@
+                     } finally {
+                         githubAuthProcess = null
+                         outputFile.delete()
+                     }
 -                    githubAccountLogin() ?: error(str(R.string.vm_github_account_unknown))
 +                    val login = githubAccountLogin() ?: error(str(R.string.vm_github_account_unknown))
 +                    val (setupExit, setupOutput) = runGitHubCli(listOf("auth", "setup-git"))
