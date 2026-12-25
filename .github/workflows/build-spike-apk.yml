@@ -50,6 +50,10 @@ jobs:
           path: patch-apply.log
           if-no-files-found: warn
 
+      - name: Apply GitHub CLI credential integration
+        run: |
+          python3 "$GITHUB_WORKSPACE/scripts/apply-github-git-push-fix.py" "$GITHUB_WORKSPACE/mobile-harness-build/app/src/main/java/com/jarves/mh/ui/MainViewModel.kt"
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
