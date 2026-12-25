@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle.kts b/app/build.gradle.kts
-index fcf6d77..7075a2a 100644
+index fcf6d77..0e7c24e 100644
 --- a/app/build.gradle.kts
 +++ b/app/build.gradle.kts
 @@ -78,15 +78,15 @@ android {
@@ -16,8 +16,8 @@ index fcf6d77..7075a2a 100644
          // the tagged release. Gradle properties may still override Play builds.
 -        versionCode = 12
 -        versionName = "1.0.11"
-+        versionCode = 1
-+        versionName = "0.1.0-spike"
++        versionCode = 2
++        versionName = "0.2.0"
          providers.gradleProperty("appVersionCode").orNull?.toIntOrNull()?.let { versionCode = it }
          providers.gradleProperty("appVersionName").orNull?.let { versionName = it }
  
@@ -100,10 +100,10 @@ index 8c84b96..0a3b095 100644
      internal fun publish(event: AndroidInstallEvent) {
          _events.tryEmit(event)
 diff --git a/app/src/main/java/com/jarves/mh/runtime/AntigravityRuntimeBridge.kt b/app/src/main/java/com/jarves/mh/runtime/AntigravityRuntimeBridge.kt
-index 9fd305e..4de986d 100644
+index 9fd305e..ee9b966 100644
 --- a/app/src/main/java/com/jarves/mh/runtime/AntigravityRuntimeBridge.kt
 +++ b/app/src/main/java/com/jarves/mh/runtime/AntigravityRuntimeBridge.kt
-@@ -136,24 +136,82 @@ private fun antigravityToolDetail(step: JSONObject, rawName: String): String {
+@@ -136,24 +136,100 @@ private fun antigravityToolDetail(step: JSONObject, rawName: String): String {
          .orEmpty()
  }
  
@@ -136,23 +136,41 @@ index 9fd305e..4de986d 100644
 +/** Default local FreeLLMAPI API root URL (no /v1beta suffix). */
 +const val DEFAULT_FREELLMAPI_BASE_URL = "http://127.0.0.1:3001"
 +
-+/** Fallback model IDs used when `agy models` output is unusable in API-key mode. */
++/**
++ * Fallback models used when `agy models` output is unusable in API-key mode.
++ * Current agy validates --model against display names, so these match the
++ * names agy itself lists instead of old slug IDs it now rejects.
++ */
 +val ANTIGRAVITY_API_KEY_FALLBACK_MODELS = listOf(
-+    "auto",
-+    "gemini-3.1-pro-low",
-+    "gemini-3.1-pro-high",
-+    "gemini-3.8-flash-medium",
-+    "gemini-3.8-flash-high",
++    "Gemini 4 Neon (High)",
++    "Gemini 4 Neon (Medium)",
++    "Gemini 4 Neon (Low)",
++    "Gemini 4 Carbon (High)",
++    "Gemini 3.8 Flash (High)",
 +)
 +
 +/** Normalizes a Gemini-compatible endpoint root URL; agy appends /v1beta itself. */
 +internal fun normalizeGeminiBaseUrl(raw: String): String {
 +    val trimmed = raw.trim().trimEnd('/')
 +    if (trimmed.isEmpty()) return DEFAULT_FREELLMAPI_BASE_URL
-+    return trimmed
++    val withScheme = if (trimmed.contains("://")) trimmed else "http://$trimmed"
++    return withScheme
 +        .replace(Regex("/v1beta$", RegexOption.IGNORE_CASE), "")
 +        .trimEnd('/')
 +        .ifEmpty { DEFAULT_FREELLMAPI_BASE_URL }
++}
++
++/** True when the endpoint stays on this phone, where the unified key belongs. */
++internal fun isLocalGeminiBaseUrl(raw: String): Boolean {
++    val hostPort = normalizeGeminiBaseUrl(raw)
++        .substringAfter("://", "")
++        .substringBefore('/')
++    val host = when {
++        hostPort.startsWith("[") -> hostPort.substringBefore(']').trim('[')
++        ':' in hostPort -> hostPort.substringBeforeLast(':')
++        else -> hostPort
++    }.lowercase()
++    return host in setOf("127.0.0.1", "localhost", "::1")
 +}
 +
 +/** Builds the agy process environment map for Gemini API-key mode, or empty for OAuth mode. */
@@ -191,7 +209,7 @@ index 9fd305e..4de986d 100644
  private const val HELLO_TIMEOUT_MILLIS = 90_000L
  
  /**
-@@ -181,6 +239,8 @@ class AntigravityRuntimeBridge(
+@@ -181,6 +257,8 @@ class AntigravityRuntimeBridge(
      private val effort: () -> String,
      private val conversationId: (String) -> String?,
      private val saveConversationId: (String, String) -> Unit,
@@ -200,7 +218,7 @@ index 9fd305e..4de986d 100644
  ) : RuntimeBridge {
      private val installer = RuntimeInstaller(context)
      private val checkpoints = WorkspaceCheckpoints(context.filesDir, context)
-@@ -207,9 +267,13 @@ class AntigravityRuntimeBridge(
+@@ -207,9 +285,13 @@ class AntigravityRuntimeBridge(
              throw IllegalStateException("Antigravity CLI is not installed.")
          }
          val startedAtMillis = System.currentTimeMillis()
@@ -214,7 +232,7 @@ index 9fd305e..4de986d 100644
                  val probeDir = File(context.cacheDir, "agy-hello").apply { mkdirs() }
                  val command = buildList {
                      add(RuntimeInstaller.AGY_GUEST_PATH)
-@@ -225,7 +289,7 @@ class AntigravityRuntimeBridge(
+@@ -225,7 +307,7 @@ class AntigravityRuntimeBridge(
                      installed.proot,
                      installed.rootfs,
                      probeDir,
@@ -223,7 +241,7 @@ index 9fd305e..4de986d 100644
                      command,
                      guestWorkspacePath = "/workspace/hello",
                      emulateHardLinks = false,
-@@ -250,7 +314,7 @@ class AntigravityRuntimeBridge(
+@@ -250,7 +332,7 @@ class AntigravityRuntimeBridge(
                                      if (reply == null && !event.response.isNullOrBlank()) reply = event.response
                                      return true
                                  }
@@ -232,7 +250,7 @@ index 9fd305e..4de986d 100644
                              }
                              else -> Unit
                          }
-@@ -283,7 +347,7 @@ class AntigravityRuntimeBridge(
+@@ -283,7 +365,7 @@ class AntigravityRuntimeBridge(
                          }
                      }
                      pending.toString().trim().takeIf(String::isNotEmpty)?.let { if (!done) done = handleLine(it) }
@@ -241,7 +259,7 @@ index 9fd305e..4de986d 100644
                      stopAfterTerminalResult(process)
                      reply?.trim().takeUnless { it.isNullOrEmpty() } ?: "ok"
                  } finally {
-@@ -300,12 +364,12 @@ class AntigravityRuntimeBridge(
+@@ -300,12 +382,12 @@ class AntigravityRuntimeBridge(
              val message = if (diagnostic.isBlank()) {
                  "Antigravity did not answer. Try again."
              } else {
@@ -256,7 +274,7 @@ index 9fd305e..4de986d 100644
              )
          }
      }
-@@ -335,6 +399,8 @@ class AntigravityRuntimeBridge(
+@@ -335,6 +417,8 @@ class AntigravityRuntimeBridge(
          }
  
          var skillSession: AgentSkillSession? = null
@@ -265,7 +283,7 @@ index 9fd305e..4de986d 100644
          runCatching {
              RuntimeTaskController.stopAction = {
                  userStopRequested = true
-@@ -343,6 +409,8 @@ class AntigravityRuntimeBridge(
+@@ -343,6 +427,8 @@ class AntigravityRuntimeBridge(
              startForegroundRuntime(projectSlug)
              pushForegroundProgress(R.string.rt_bridge_starting, "Antigravity")
              val installed = installer.installedRuntime()
@@ -274,7 +292,7 @@ index 9fd305e..4de986d 100644
              val workspace = checkpoints.ensureWorkspace(projectId)
              checkpoints.createCheckpoint(projectId, workspace)
              val before = checkpoints.snapshot(workspace)
-@@ -355,7 +423,7 @@ class AntigravityRuntimeBridge(
+@@ -355,7 +441,7 @@ class AntigravityRuntimeBridge(
                  installed.proot,
                  installed.rootfs,
                  workspace,
@@ -283,7 +301,7 @@ index 9fd305e..4de986d 100644
                  command,
                  guestWorkspacePath = guestWorkspace,
                  extraBinds = skillSession?.binds.orEmpty(),
-@@ -414,7 +482,7 @@ class AntigravityRuntimeBridge(
+@@ -414,7 +500,7 @@ class AntigravityRuntimeBridge(
                          } else {
                              val error = event.error ?: event.status
                              if (isStaleAntigravityConversation(error)) saveConversationId(projectId, "")
@@ -292,7 +310,7 @@ index 9fd305e..4de986d 100644
                          }
                      }
                      null -> Unit
-@@ -467,7 +535,7 @@ class AntigravityRuntimeBridge(
+@@ -467,7 +553,7 @@ class AntigravityRuntimeBridge(
                  pending.toString().trim().takeIf(String::isNotEmpty)?.let { handleLine(it) }
                  val exit = process.waitFor()
                  check(exit == 0 && resultSeen) {
@@ -301,7 +319,7 @@ index 9fd305e..4de986d 100644
                  }
              }
              val paths = checkpoints.changedFiles(workspace, before)
-@@ -487,7 +555,7 @@ class AntigravityRuntimeBridge(
+@@ -487,7 +573,7 @@ class AntigravityRuntimeBridge(
              val message = if (userStopRequested) {
                  "Stopped by user"
              } else {
@@ -310,7 +328,7 @@ index 9fd305e..4de986d 100644
              }
              emitFailure(sessionId, message)
              if (userStopRequested) cancelForegroundRuntime()
-@@ -634,7 +702,8 @@ class AntigravityRuntimeBridge(
+@@ -634,7 +720,8 @@ class AntigravityRuntimeBridge(
          }.onFailure { context.stopService(android.content.Intent(context, RuntimeExecutionService::class.java)) }
      }
  
@@ -320,7 +338,7 @@ index 9fd305e..4de986d 100644
  
      private fun recentAntigravityDiagnostic(sinceMillis: Long): String = runCatching {
          val logDir = File(
-@@ -653,10 +722,26 @@ class AntigravityRuntimeBridge(
+@@ -653,10 +740,41 @@ class AntigravityRuntimeBridge(
      }
  }
  
@@ -340,6 +358,21 @@ index 9fd305e..4de986d 100644
 +        // mapping failures to Google OAuth sign-in or Google account quota prompts.
 +        if (isStaleAntigravityConversation(combined)) {
 +            return "The previous Antigravity conversation is no longer available. Send your message again to start a new one."
++        }
++        val lower = combined.lowercase()
++        when {
++            "connection refused" in lower || "failed to connect" in lower ||
++                "connectex" in lower || "econnrefused" in lower ->
++                return "FreeLLMAPI isn't reachable (connection refused). Start it in Termux " +
++                    "(cd ~/freellmapi, then npm run dev), keep Termux battery usage Unrestricted, then retry."
++            "401" in lower || "unauthorized" in lower || "invalid api key" in lower ||
++                "api key not valid" in lower || "invalid_api_key" in lower ->
++                return "FreeLLMAPI rejected the key. Copy the current unified key from the " +
++                    "FreeLLMAPI dashboard and save it again here."
++            "429" in lower || "rate limit" in lower || "quota" in lower ||
++                "no available provider" in lower || "all providers" in lower ->
++                return "The FreeLLMAPI pool hit its free limits. Open the dashboard to see " +
++                    "which providers are paused, wait for a reset, or add another provider key."
 +        }
 +        return when {
 +            rawValue.isNotBlank() -> rawValue.take(500)
@@ -416,7 +449,7 @@ index b3a4d7a..b09bd0a 100644
          const val EXTRA_AGENT = "selected_agent"
          private const val CHANNEL_ID = "runtime-setup"
 diff --git a/app/src/main/java/com/jarves/mh/ui/AgentScreen.kt b/app/src/main/java/com/jarves/mh/ui/AgentScreen.kt
-index 41d2161..d0aae32 100644
+index 41d2161..83bd39b 100644
 --- a/app/src/main/java/com/jarves/mh/ui/AgentScreen.kt
 +++ b/app/src/main/java/com/jarves/mh/ui/AgentScreen.kt
 @@ -187,6 +187,7 @@ internal fun formatAntigravityModelTier(id: String): String {
@@ -484,14 +517,14 @@ index 41d2161..d0aae32 100644
  
      Surface(
          color = MaterialTheme.colorScheme.surface,
-@@ -1268,95 +1281,156 @@ private fun AgentAntigravityCard(
+@@ -1268,95 +1281,169 @@ private fun AgentAntigravityCard(
              Modifier.padding(16.dp),
              verticalArrangement = Arrangement.spacedBy(14.dp),
          ) {
 -            Text(stringResource(R.string.st_google_account), fontSize = 20.sp, fontWeight = FontWeight.Bold)
 -            // Google Account Row
 +            // Minimal FreeLLMAPI (Gemini API-key mode) configuration
-+            Text("FreeLLMAPI (API-key mode)", fontSize = 18.sp, fontWeight = FontWeight.Bold)
++            Text("Antigravity via FreeLLMAPI", fontSize = 18.sp, fontWeight = FontWeight.Bold)
 +            Text(
 +                if (apiKeyMode) {
 +                    "API-key mode active (${state.antigravityBaseUrl}) — no Google sign-in required"
@@ -516,6 +549,19 @@ index 41d2161..d0aae32 100644
 +                onValueChange = { baseUrlInput = it },
 +                label = { Text("FreeLLMAPI base URL (no /v1beta)") },
 +                placeholder = { Text(com.jarves.mh.runtime.DEFAULT_FREELLMAPI_BASE_URL) },
++                supportingText = {
++                    val local = baseUrlInput.isBlank() ||
++                        com.jarves.mh.runtime.isLocalGeminiBaseUrl(baseUrlInput)
++                    Text(
++                        if (local) {
++                            "Keep this on 127.0.0.1 — FreeLLMAPI holds your provider keys. Start it in Termux before sending a task."
++                        } else {
++                            "Warning: this is not on this phone. Your unified key will be sent to that address."
++                        },
++                        color = if (local) MaterialTheme.colorScheme.onSurfaceVariant
++                        else MaterialTheme.colorScheme.error,
++                    )
++                },
 +                singleLine = true,
 +                modifier = Modifier.fillMaxWidth(),
 +                shape = RoundedCornerShape(12.dp),
@@ -712,7 +758,7 @@ index 41d2161..d0aae32 100644
                  HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
  
                  // Active Intelligence Model Tile
-@@ -1526,7 +1600,7 @@ private fun AgentAntigravityCard(
+@@ -1526,7 +1613,7 @@ private fun AgentAntigravityCard(
                  }
              }
  
@@ -722,10 +768,10 @@ index 41d2161..d0aae32 100644
                      onClick = onTest,
                      enabled = state.apiPingStatus != ApiPingStatus.PINGING,
 diff --git a/app/src/main/java/com/jarves/mh/ui/MainViewModel.kt b/app/src/main/java/com/jarves/mh/ui/MainViewModel.kt
-index fe4ecf6..5444f09 100644
+index fe4ecf6..8ca7e0b 100644
 --- a/app/src/main/java/com/jarves/mh/ui/MainViewModel.kt
 +++ b/app/src/main/java/com/jarves/mh/ui/MainViewModel.kt
-@@ -54,10 +54,16 @@ import com.jarves.mh.runtime.ClaudeRuntimeBridge
+@@ -54,10 +54,17 @@ import com.jarves.mh.runtime.ClaudeRuntimeBridge
  import com.jarves.mh.runtime.DshRuntimeBridge
  import com.jarves.mh.runtime.AgentRegistry
  import com.jarves.mh.runtime.AgentUpdateInfo
@@ -738,11 +784,12 @@ index fe4ecf6..5444f09 100644
 +import com.jarves.mh.runtime.FREELLMAPI_PROVIDER_ID
 +import com.jarves.mh.runtime.antigravityApiKeyEnv
 +import com.jarves.mh.runtime.ensureAntigravitySettingsFile
++import com.jarves.mh.runtime.isLocalGeminiBaseUrl
 +import com.jarves.mh.runtime.normalizeGeminiBaseUrl
  import com.jarves.mh.runtime.NativeSpawnProcess
  import com.jarves.mh.runtime.WorkspaceGit
  import com.jarves.mh.runtime.WorkspaceGitDiff
-@@ -241,14 +247,49 @@ internal fun sanitizeTerminalOutput(text: String): String = text
+@@ -241,14 +248,49 @@ internal fun sanitizeTerminalOutput(text: String): String = text
  
  private val ANTIGRAVITY_MODEL_EFFORT = Regex("^(.*)-(low|medium|high|xhigh)$")
  
@@ -793,7 +840,7 @@ index fe4ecf6..5444f09 100644
  private data class ProjectTerminalSnapshot(
      val lines: List<TerminalOutputLine> = emptyList(),
      val cwd: String = "/workspace",
-@@ -394,6 +435,8 @@ data class AppUiState(
+@@ -394,6 +436,8 @@ data class AppUiState(
      val agentUpdateTotalBytes: Long? = null,
      val agentUpdateBytesPerSecond: Long? = null,
      val antigravityAuth: AntigravityAuthState = AntigravityAuthState(),
@@ -802,7 +849,7 @@ index fe4ecf6..5444f09 100644
      val antigravityModel: String = "",
      val antigravityEffort: String = "high",
      val antigravityModels: List<String> = emptyList(),
-@@ -448,6 +491,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+@@ -448,6 +492,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
          saveConversationId = { projectId, id ->
              _state.value.activeChatId?.let { preferences.saveAgentConversation(AgentKind.ANTIGRAVITY, projectId, it, id) }
          },
@@ -811,7 +858,7 @@ index fe4ecf6..5444f09 100644
      )
      private val agentRegistry = AgentRegistry.builtIns(claudeRuntime, dshRuntime, antigravityRuntime)
      private fun activeRuntime(): com.jarves.mh.runtime.RuntimeBridge = agentRegistry.require(_state.value.agentKind).runtime
-@@ -496,13 +541,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+@@ -496,13 +542,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
          preferences.antigravitySignedIn,
          preferences.antigravityAccountEmail,
      ) { signedIn, email ->
@@ -849,7 +896,7 @@ index fe4ecf6..5444f09 100644
      private val _state = MutableStateFlow(
          AppUiState(
              startupMessage = str(R.string.vm_checking_device),
-@@ -519,8 +585,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+@@ -519,8 +586,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                  message = preferences.antigravityAccountEmail.takeIf(String::isNotBlank)?.let { str(R.string.vm_connected_as, it) },
                  accountEmail = preferences.antigravityAccountEmail.takeIf(String::isNotBlank),
              ),
@@ -862,7 +909,7 @@ index fe4ecf6..5444f09 100644
              antigravityEffort = preferences.antigravityEffort,
              themeMode = runCatching { com.jarves.mh.ui.theme.AppThemeMode.valueOf(preferences.themeMode.uppercase()) }
                  .getOrDefault(com.jarves.mh.ui.theme.AppThemeMode.DARK),
-@@ -618,11 +686,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+@@ -618,11 +687,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
              antigravityAuthController.state.collect { auth ->
                  val previous = _state.value.antigravityAuth
                  val signedIn = auth.status == AntigravityAuthStatus.SIGNED_IN
@@ -877,7 +924,7 @@ index fe4ecf6..5444f09 100644
                          updated
                      } else {
                          updated.copy(
-@@ -632,7 +701,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+@@ -632,7 +702,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                          )
                      }
                  }
@@ -886,7 +933,7 @@ index fe4ecf6..5444f09 100644
                      refreshAntigravityModels(quiet = true)
                  }
                  auth.authorizationUrl?.takeIf { it != lastOpenedAntigravityAuthUrl }?.let { url ->
-@@ -647,7 +716,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+@@ -647,7 +717,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                  }
              }
          }
@@ -896,7 +943,7 @@ index fe4ecf6..5444f09 100644
              installer.requiredAntigravityUpdate() == null
          ) {
              viewModelScope.launch { antigravityAuthController.beginLogin() }
-@@ -2501,14 +2571,66 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+@@ -2501,14 +2572,68 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
          autoPingApi()
      }
  
@@ -921,6 +968,8 @@ index fe4ecf6..5444f09 100644
 +        }
 +        val configured = vault.contains(FREELLMAPI_PROVIDER_ID)
 +        val toast = when {
++            configured && !isLocalGeminiBaseUrl(normalizedUrl) ->
++                "Saved, but that base URL is not on this phone — your unified key will be sent there. Prefer http://127.0.0.1:3001"
 +            configured && trimmedKey.isNotEmpty() -> "FreeLLMAPI API-key mode saved"
 +            configured -> "FreeLLMAPI base URL saved"
 +            else -> "Paste a FreeLLMAPI key to enable API-key mode"
@@ -964,7 +1013,7 @@ index fe4ecf6..5444f09 100644
      /** Finishes first run without a provider so it can be configured later from Settings. */
      fun skipOnboarding() {
          preferences.onboardingComplete = true
-@@ -2791,19 +2913,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+@@ -2791,19 +2916,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
  
      fun refreshAntigravityModels(quiet: Boolean = false) {
          val auth = _state.value.antigravityAuth
@@ -991,7 +1040,7 @@ index fe4ecf6..5444f09 100644
                      listOf(com.jarves.mh.runtime.RuntimeInstaller.AGY_GUEST_PATH, "models"),
                      guestWorkspacePath = "/workspace/antigravity-models",
                      emulateHardLinks = false,
-@@ -2819,20 +2946,45 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+@@ -2819,20 +2949,45 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                  }
                  val exitCode = process.waitFor()
                  val output = (process as? NativeSpawnProcess)?.outputFile?.readTailText(MAX_PROCESS_OUTPUT_BYTES).orEmpty()
@@ -1047,7 +1096,7 @@ index fe4ecf6..5444f09 100644
                  _state.update { current ->
                      result.fold(
                          onSuccess = { models ->
-@@ -2842,6 +2994,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+@@ -2842,6 +2997,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                              )?.takeIf(models::contains)
                              val selected = preferred
                                  ?: current.antigravityModel.takeIf(models::contains)
@@ -1055,7 +1104,7 @@ index fe4ecf6..5444f09 100644
                                  ?: models.first()
                              val selectedEffort = antigravityEffortFromModel(selected) ?: current.antigravityEffort
                              preferences.antigravityModel = selected
-@@ -2853,6 +3006,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+@@ -2853,6 +3009,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                  antigravityModels = models,
                                  antigravityModel = selected,
                                  antigravityEffort = selectedEffort,
@@ -1067,7 +1116,7 @@ index fe4ecf6..5444f09 100644
                              )
                          },
                          onFailure = { error -> current.copy(
-@@ -2870,9 +3028,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+@@ -2870,9 +3031,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
  
      /** Refreshes the account's Antigravity models at most once a day in the background. */
      private fun refreshAntigravityModelsIfStale() {
@@ -1082,7 +1131,7 @@ index fe4ecf6..5444f09 100644
              refreshAntigravityModels(quiet = true)
          }
      }
-@@ -3113,7 +3274,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+@@ -3113,7 +3277,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      fun testAntigravityConnection() {
          if (_state.value.agentKind != AgentKind.ANTIGRAVITY || _state.value.agentUpdating == AgentKind.ANTIGRAVITY) return
          if (_state.value.apiPingStatus == ApiPingStatus.PINGING) return
@@ -1091,7 +1140,7 @@ index fe4ecf6..5444f09 100644
              _state.update {
                  it.copy(
                      apiPingStatus = ApiPingStatus.FAILED,
-@@ -3142,6 +3303,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+@@ -3142,6 +3306,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
  
      private fun helloFailureMessage(raw: String): String {
          val value = raw.replace(Regex("\\s+"), " ").trim()
@@ -1101,7 +1150,7 @@ index fe4ecf6..5444f09 100644
          return when {
              value.contains("not installed", true) -> str(R.string.vm_antigravity_cli_missing)
              value.contains("sign-in", true) || value.contains("not signed in", true) ||
-@@ -4937,8 +5101,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+@@ -4937,8 +5104,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
              _state.update { it.copy(toastMessage = it.agentUpdateMessage) }
              return
          }
@@ -1111,7 +1160,7 @@ index fe4ecf6..5444f09 100644
              _state.update { it.copy(toastMessage = str(R.string.vm_antigravity_signin_before_task)) }
              return
          }
-@@ -5247,6 +5410,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+@@ -5247,6 +5413,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                  _state.value.isRunning &&
                  (_state.value.activeSessionId == null || _state.value.activeSessionId == event.sessionId)
          if (event is RuntimeEvent.SessionFailed && _state.value.agentKind == AgentKind.ANTIGRAVITY &&
@@ -1119,7 +1168,7 @@ index fe4ecf6..5444f09 100644
              event.reason == com.jarves.mh.runtime.ANTIGRAVITY_SIGN_IN_MESSAGE) {
              // Only a confirmed sign-in failure clears the saved account; quota or model
              // errors that merely mention authentication no longer sign the user out (#95).
-@@ -5676,7 +5840,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+@@ -5676,7 +5843,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
          private const val MEMORY_PRESSURE_TERMINAL_LINES = 20
          private const val MEMORY_PRESSURE_LOGCAT_LINES = 500
          private const val MEMORY_PRESSURE_TEXT_CHARS = 64 * 1024
@@ -1128,7 +1177,7 @@ index fe4ecf6..5444f09 100644
          private const val MAX_ATTACHMENTS_PER_MESSAGE = 5
          private const val MAX_PROCESS_OUTPUT_BYTES = 512 * 1024
          private const val ANTIGRAVITY_MODELS_TIMEOUT_MS = 90_000L
-@@ -5704,9 +5868,34 @@ internal fun parseAntigravityModelList(lines: Sequence<String>): List<String> {
+@@ -5704,9 +5871,34 @@ internal fun parseAntigravityModelList(lines: Sequence<String>): List<String> {
      return lines.mapNotNull { raw ->
          val line = raw.trim().trimStart('*', '-', '•', '>', '·', ' ', '\t').trim()
          if (line.isEmpty() || line.endsWith(":") || line.startsWith("error", ignoreCase = true)) return@mapNotNull null
@@ -1166,7 +1215,7 @@ index fe4ecf6..5444f09 100644
      }.distinct().toList()
  }
 diff --git a/app/src/main/java/com/jarves/mh/ui/PocketDevApp.kt b/app/src/main/java/com/jarves/mh/ui/PocketDevApp.kt
-index 649d01d..1558c63 100644
+index 649d01d..71a53f8 100644
 --- a/app/src/main/java/com/jarves/mh/ui/PocketDevApp.kt
 +++ b/app/src/main/java/com/jarves/mh/ui/PocketDevApp.kt
 @@ -376,6 +376,8 @@ fun PocketDevApp(viewModel: MainViewModel = viewModel()) {
@@ -1201,7 +1250,7 @@ index 649d01d..1558c63 100644
              verticalArrangement = Arrangement.spacedBy(14.dp),
          ) {
 -            Text(stringResource(R.string.ws_agy_connect_google), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-+            Text("FreeLLMAPI (API-key mode)", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
++            Text("Antigravity via FreeLLMAPI", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
              Text(
 -                stringResource(R.string.ws_agy_connect_desc),
 +                "Paste your Termux FreeLLMAPI unified key to use Antigravity without Google sign-in.",
@@ -1362,6 +1411,42 @@ index 649d01d..1558c63 100644
                      }
                  }
              }
+@@ -634,7 +697,7 @@ private fun InitialLanguageSetupScreen(
+                     Row(verticalAlignment = Alignment.CenterVertically) {
+                         BrandMark(compact = true)
+                         Spacer(Modifier.width(9.dp))
+-                        Text("Mobile Harness", fontWeight = FontWeight.Bold)
++                        Text("FreeLLMAPI", fontWeight = FontWeight.Bold)
+                     }
+                 },
+                 actions = {
+@@ -926,7 +989,7 @@ private fun BackgroundTaskSetupScreen(
+                     Row(verticalAlignment = Alignment.CenterVertically) {
+                         BrandMark(compact = true)
+                         Spacer(Modifier.width(9.dp))
+-                        Text("Mobile Harness", fontWeight = FontWeight.Bold)
++                        Text("FreeLLMAPI", fontWeight = FontWeight.Bold)
+                     }
+                 },
+                 actions = {
+@@ -1202,7 +1265,7 @@ private fun RuntimeSetupPromptScreen(
+                     Row(verticalAlignment = Alignment.CenterVertically) {
+                         BrandMark(compact = true)
+                         Spacer(Modifier.width(9.dp))
+-                        Text("Mobile Harness", fontWeight = FontWeight.Bold)
++                        Text("FreeLLMAPI", fontWeight = FontWeight.Bold)
+                     }
+                 },
+                 navigationIcon = {
+@@ -2421,7 +2484,7 @@ private fun StartupErrorScreen(
+                     Row(verticalAlignment = Alignment.CenterVertically) {
+                         BrandMark(compact = true)
+                         Spacer(Modifier.width(9.dp))
+-                        Text("Mobile Harness", fontWeight = FontWeight.Bold)
++                        Text("FreeLLMAPI", fontWeight = FontWeight.Bold)
+                     }
+                 },
+                 actions = {
 @@ -2599,6 +2662,8 @@ private fun RootScreenHost(
                      onRefreshAntigravityModels = viewModel::refreshAntigravityModels,
                      onSetAntigravityModel = viewModel::setAntigravityModel,
@@ -1371,22 +1456,533 @@ index 649d01d..1558c63 100644
                      onOpenMcpServers = onOpenMcpServers,
                  )
                  RootScreen.SETTINGS -> SettingsScreen(
+@@ -3678,7 +3743,7 @@ private fun ProjectsScreen(
+         topBar = {
+             TopAppBar(
+                 modifier = Modifier.padding(top = 8.dp),
+-                title = { Row(verticalAlignment = Alignment.CenterVertically) { BrandMark(compact = true); Spacer(Modifier.width(9.dp)); Text("Mobile Harness", fontWeight = FontWeight.Bold) } },
++                title = { Row(verticalAlignment = Alignment.CenterVertically) { BrandMark(compact = true); Spacer(Modifier.width(9.dp)); Text("FreeLLMAPI", fontWeight = FontWeight.Bold) } },
+                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+             )
+         },
+@@ -3844,7 +3909,7 @@ private fun ProjectsScreen(
+                             }
+                             Spacer(Modifier.width(12.dp))
+                             Column(Modifier.weight(1f)) {
+-                                Text("Mobile Harness ${update.versionName}", fontWeight = FontWeight.Bold)
++                                Text("FreeLLMAPI ${update.versionName}", fontWeight = FontWeight.Bold)
+                                 Text(stringResource(R.string.ws_update_ready), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                             }
+                             Text(stringResource(R.string.ws_update), color = PocketOrange, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+@@ -7608,8 +7673,8 @@ private fun BrandMark(modifier: Modifier = Modifier, compact: Boolean = false) {
+         contentAlignment = Alignment.Center,
+     ) {
+         Icon(
+-            imageVector = Icons.Default.Terminal,
+-            contentDescription = "Mobile Harness",
++            imageVector = Icons.Default.RocketLaunch,
++            contentDescription = "FreeLLMAPI",
+             modifier = Modifier.size(iconSize),
+             tint = primary,
+         )
+diff --git a/app/src/main/java/com/jarves/mh/ui/SettingsScreenModern.kt b/app/src/main/java/com/jarves/mh/ui/SettingsScreenModern.kt
+index 074c2af..e54833d 100644
+--- a/app/src/main/java/com/jarves/mh/ui/SettingsScreenModern.kt
++++ b/app/src/main/java/com/jarves/mh/ui/SettingsScreenModern.kt
+@@ -527,7 +527,7 @@ fun SettingsScreen(
+                         Icon(Icons.Default.Settings, null, Modifier.size(20.dp), tint = PocketOrange)
+                         Spacer(Modifier.width(12.dp))
+                         Column(Modifier.weight(1f)) {
+-                            Text("Mobile Harness", fontWeight = FontWeight.SemiBold)
++                            Text("FreeLLMAPI", fontWeight = FontWeight.SemiBold)
+                             Text(stringResource(R.string.settings_app_desc), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                         }
+                         Text("v${BuildConfig.VERSION_NAME}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+diff --git a/app/src/main/res/drawable/ic_launcher.xml b/app/src/main/res/drawable/ic_launcher.xml
+index 9072f98..63b10ca 100644
+--- a/app/src/main/res/drawable/ic_launcher.xml
++++ b/app/src/main/res/drawable/ic_launcher.xml
+@@ -1,9 +1,26 @@
+ <vector xmlns:android="http://schemas.android.com/apk/res/android"
+-    android:width="108dp" android:height="108dp"
+-    android:viewportWidth="108" android:viewportHeight="108">
+-    <path android:fillColor="#0B0E14" android:pathData="M0,0h108v108h-108z" />
+-    <group android:pivotX="54" android:pivotY="54" android:scaleX="1.1" android:scaleY="1.1">
+-        <path android:fillColor="#F28C52" android:pathData="M22,26h47c10,0 18,8 18,18v20c0,10 -8,18 -18,18h-18l-12,11v-11h-17z" />
+-        <path android:fillColor="#0B0E14" android:pathData="M39,43l-10,10 10,10 5,-5 -5,-5 5,-5zM56,43l-5,5 5,5 -5,5 5,5 10,-10z" />
++    android:width="108dp"
++    android:height="108dp"
++    android:viewportWidth="108"
++    android:viewportHeight="108">
++    <path android:fillColor="#070B18" android:pathData="M0,0h108v108h-108z" />
++    <path android:fillColor="#1D4ED8" android:fillAlpha="0.28" android:pathData="M54,54m-36,0a36,36 0,1 0,72 0a36,36 0,1 0,-72 0" />
++    <path android:fillColor="#7C3AED" android:fillAlpha="0.18" android:pathData="M74,34m-24,0a24,24 0,1 0,48 0a24,24 0,1 0,-48 0" />
++    <path android:fillColor="#FFFFFF" android:fillAlpha="0.85" android:pathData="M28,24m-1.5,0a1.5,1.5 0,1 0,3 0a1.5,1.5 0,1 0,-3 0" />
++    <path android:fillColor="#BAE6FD" android:fillAlpha="0.8" android:pathData="M82,22m-1.2,0a1.2,1.2 0,1 0,2.4 0a1.2,1.2 0,1 0,-2.4 0" />
++    <path android:fillColor="#DDD6FE" android:fillAlpha="0.75" android:pathData="M90,66m-1.4,0a1.4,1.4 0,1 0,2.8 0a1.4,1.4 0,1 0,-2.8 0" />
++    <path android:fillColor="#FFFFFF" android:fillAlpha="0.55" android:pathData="M20,78m-1.1,0a1.1,1.1 0,1 0,2.2 0a1.1,1.1 0,1 0,-2.2 0" />
++    <path android:fillColor="#FBCFE8" android:fillAlpha="0.8" android:pathData="M70,86m-1.2,0a1.2,1.2 0,1 0,2.4 0a1.2,1.2 0,1 0,-2.4 0" />
++    <path android:fillColor="#38BDF8" android:fillAlpha="0.35"
++        android:pathData="M38,81a16,3.6 0,1 0,32 0a16,3.6 0,1 0,-32 0" />
++    <group android:pivotX="54" android:pivotY="57" android:rotation="-16">
++        <path android:fillColor="#00000000" android:strokeColor="#F472B6" android:strokeAlpha="0.95"
++            android:strokeWidth="3.2"
++            android:pathData="M23,57a31,11.5 0,1 0,62 0a31,11.5 0,1 0,-62 0" />
+     </group>
++    <path android:fillColor="#22D3EE" android:pathData="M54,27L38,76L47.5,76L54,56Z" />
++    <path android:fillColor="#818CF8" android:pathData="M54,27L70,76L60.5,76L54,56Z" />
++    <path android:fillColor="#F8FAFC" android:pathData="M46.5,63.5h15v5h-15z" />
++    <path android:fillColor="#FBBF24" android:pathData="M83.8,48.5m-4.2,0a4.2,4.2 0,1 0,8.4 0a4.2,4.2 0,1 0,-8.4 0" />
++    <path android:fillColor="#FFFFFF" android:fillAlpha="0.9" android:pathData="M82.4,47.1m-1.3,0a1.3,1.3 0,1 0,2.6 0a1.3,1.3 0,1 0,-2.6 0" />
+ </vector>
+diff --git a/app/src/main/res/drawable/ic_launcher_background.xml b/app/src/main/res/drawable/ic_launcher_background.xml
+index 8125194..4c88f5d 100644
+--- a/app/src/main/res/drawable/ic_launcher_background.xml
++++ b/app/src/main/res/drawable/ic_launcher_background.xml
+@@ -3,5 +3,12 @@
+     android:height="108dp"
+     android:viewportWidth="108"
+     android:viewportHeight="108">
+-    <path android:fillColor="#0B0E14" android:pathData="M0,0h108v108h-108z" />
++    <path android:fillColor="#070B18" android:pathData="M0,0h108v108h-108z" />
++    <path android:fillColor="#1D4ED8" android:fillAlpha="0.28" android:pathData="M54,54m-36,0a36,36 0,1 0,72 0a36,36 0,1 0,-72 0" />
++    <path android:fillColor="#7C3AED" android:fillAlpha="0.18" android:pathData="M74,34m-24,0a24,24 0,1 0,48 0a24,24 0,1 0,-48 0" />
++    <path android:fillColor="#FFFFFF" android:fillAlpha="0.85" android:pathData="M28,24m-1.5,0a1.5,1.5 0,1 0,3 0a1.5,1.5 0,1 0,-3 0" />
++    <path android:fillColor="#BAE6FD" android:fillAlpha="0.8" android:pathData="M82,22m-1.2,0a1.2,1.2 0,1 0,2.4 0a1.2,1.2 0,1 0,-2.4 0" />
++    <path android:fillColor="#DDD6FE" android:fillAlpha="0.75" android:pathData="M90,66m-1.4,0a1.4,1.4 0,1 0,2.8 0a1.4,1.4 0,1 0,-2.8 0" />
++    <path android:fillColor="#FFFFFF" android:fillAlpha="0.55" android:pathData="M20,78m-1.1,0a1.1,1.1 0,1 0,2.2 0a1.1,1.1 0,1 0,-2.2 0" />
++    <path android:fillColor="#FBCFE8" android:fillAlpha="0.8" android:pathData="M70,86m-1.2,0a1.2,1.2 0,1 0,2.4 0a1.2,1.2 0,1 0,-2.4 0" />
+ </vector>
+diff --git a/app/src/main/res/drawable/ic_launcher_foreground.xml b/app/src/main/res/drawable/ic_launcher_foreground.xml
+index 1d982c8..6dbbb64 100644
+--- a/app/src/main/res/drawable/ic_launcher_foreground.xml
++++ b/app/src/main/res/drawable/ic_launcher_foreground.xml
+@@ -3,8 +3,20 @@
+     android:height="108dp"
+     android:viewportWidth="108"
+     android:viewportHeight="108">
+-    <group android:pivotX="54" android:pivotY="54" android:scaleX="0.68" android:scaleY="0.68">
+-        <path android:fillColor="#F28C52" android:pathData="M22,26h47c10,0 18,8 18,18v20c0,10 -8,18 -18,18h-18l-12,11v-11h-17z" />
+-        <path android:fillColor="#0B0E14" android:pathData="M39,43l-10,10 10,10 5,-5 -5,-5 5,-5zM56,43l-5,5 5,5 -5,5 5,5 10,-10z" />
++    <!-- Levitating glow -->
++    <path android:fillColor="#38BDF8" android:fillAlpha="0.35"
++        android:pathData="M38,81a16,3.6 0,1 0,32 0a16,3.6 0,1 0,-32 0" />
++    <!-- Orbit ring -->
++    <group android:pivotX="54" android:pivotY="57" android:rotation="-16">
++        <path android:fillColor="#00000000" android:strokeColor="#F472B6" android:strokeAlpha="0.95"
++            android:strokeWidth="3.2"
++            android:pathData="M23,57a31,11.5 0,1 0,62 0a31,11.5 0,1 0,-62 0" />
+     </group>
++    <!-- A mark, split cyan / violet -->
++    <path android:fillColor="#22D3EE" android:pathData="M54,27L38,76L47.5,76L54,56Z" />
++    <path android:fillColor="#818CF8" android:pathData="M54,27L70,76L60.5,76L54,56Z" />
++    <path android:fillColor="#F8FAFC" android:pathData="M46.5,63.5h15v5h-15z" />
++    <!-- Planet on the orbit -->
++    <path android:fillColor="#FBBF24" android:pathData="M83.8,48.5m-4.2,0a4.2,4.2 0,1 0,8.4 0a4.2,4.2 0,1 0,-8.4 0" />
++    <path android:fillColor="#FFFFFF" android:fillAlpha="0.9" android:pathData="M82.4,47.1m-1.3,0a1.3,1.3 0,1 0,2.6 0a1.3,1.3 0,1 0,-2.6 0" />
+ </vector>
+diff --git a/app/src/main/res/mipmap-anydpi/ic_launcher.xml b/app/src/main/res/mipmap-anydpi/ic_launcher.xml
+index da672eb..63b10ca 100644
+--- a/app/src/main/res/mipmap-anydpi/ic_launcher.xml
++++ b/app/src/main/res/mipmap-anydpi/ic_launcher.xml
+@@ -3,9 +3,24 @@
+     android:height="108dp"
+     android:viewportWidth="108"
+     android:viewportHeight="108">
+-    <path android:fillColor="#0B0E14" android:pathData="M0,0h108v108h-108z" />
+-    <group android:pivotX="54" android:pivotY="54" android:scaleX="1.1" android:scaleY="1.1">
+-        <path android:fillColor="#F28C52" android:pathData="M22,26h47c10,0 18,8 18,18v20c0,10 -8,18 -18,18h-18l-12,11v-11h-17z" />
+-        <path android:fillColor="#0B0E14" android:pathData="M39,43l-10,10 10,10 5,-5 -5,-5 5,-5zM56,43l-5,5 5,5 -5,5 5,5 10,-10z" />
++    <path android:fillColor="#070B18" android:pathData="M0,0h108v108h-108z" />
++    <path android:fillColor="#1D4ED8" android:fillAlpha="0.28" android:pathData="M54,54m-36,0a36,36 0,1 0,72 0a36,36 0,1 0,-72 0" />
++    <path android:fillColor="#7C3AED" android:fillAlpha="0.18" android:pathData="M74,34m-24,0a24,24 0,1 0,48 0a24,24 0,1 0,-48 0" />
++    <path android:fillColor="#FFFFFF" android:fillAlpha="0.85" android:pathData="M28,24m-1.5,0a1.5,1.5 0,1 0,3 0a1.5,1.5 0,1 0,-3 0" />
++    <path android:fillColor="#BAE6FD" android:fillAlpha="0.8" android:pathData="M82,22m-1.2,0a1.2,1.2 0,1 0,2.4 0a1.2,1.2 0,1 0,-2.4 0" />
++    <path android:fillColor="#DDD6FE" android:fillAlpha="0.75" android:pathData="M90,66m-1.4,0a1.4,1.4 0,1 0,2.8 0a1.4,1.4 0,1 0,-2.8 0" />
++    <path android:fillColor="#FFFFFF" android:fillAlpha="0.55" android:pathData="M20,78m-1.1,0a1.1,1.1 0,1 0,2.2 0a1.1,1.1 0,1 0,-2.2 0" />
++    <path android:fillColor="#FBCFE8" android:fillAlpha="0.8" android:pathData="M70,86m-1.2,0a1.2,1.2 0,1 0,2.4 0a1.2,1.2 0,1 0,-2.4 0" />
++    <path android:fillColor="#38BDF8" android:fillAlpha="0.35"
++        android:pathData="M38,81a16,3.6 0,1 0,32 0a16,3.6 0,1 0,-32 0" />
++    <group android:pivotX="54" android:pivotY="57" android:rotation="-16">
++        <path android:fillColor="#00000000" android:strokeColor="#F472B6" android:strokeAlpha="0.95"
++            android:strokeWidth="3.2"
++            android:pathData="M23,57a31,11.5 0,1 0,62 0a31,11.5 0,1 0,-62 0" />
+     </group>
++    <path android:fillColor="#22D3EE" android:pathData="M54,27L38,76L47.5,76L54,56Z" />
++    <path android:fillColor="#818CF8" android:pathData="M54,27L70,76L60.5,76L54,56Z" />
++    <path android:fillColor="#F8FAFC" android:pathData="M46.5,63.5h15v5h-15z" />
++    <path android:fillColor="#FBBF24" android:pathData="M83.8,48.5m-4.2,0a4.2,4.2 0,1 0,8.4 0a4.2,4.2 0,1 0,-8.4 0" />
++    <path android:fillColor="#FFFFFF" android:fillAlpha="0.9" android:pathData="M82.4,47.1m-1.3,0a1.3,1.3 0,1 0,2.6 0a1.3,1.3 0,1 0,-2.6 0" />
+ </vector>
+diff --git a/app/src/main/res/mipmap-anydpi/ic_launcher_round.xml b/app/src/main/res/mipmap-anydpi/ic_launcher_round.xml
+index da672eb..63b10ca 100644
+--- a/app/src/main/res/mipmap-anydpi/ic_launcher_round.xml
++++ b/app/src/main/res/mipmap-anydpi/ic_launcher_round.xml
+@@ -3,9 +3,24 @@
+     android:height="108dp"
+     android:viewportWidth="108"
+     android:viewportHeight="108">
+-    <path android:fillColor="#0B0E14" android:pathData="M0,0h108v108h-108z" />
+-    <group android:pivotX="54" android:pivotY="54" android:scaleX="1.1" android:scaleY="1.1">
+-        <path android:fillColor="#F28C52" android:pathData="M22,26h47c10,0 18,8 18,18v20c0,10 -8,18 -18,18h-18l-12,11v-11h-17z" />
+-        <path android:fillColor="#0B0E14" android:pathData="M39,43l-10,10 10,10 5,-5 -5,-5 5,-5zM56,43l-5,5 5,5 -5,5 5,5 10,-10z" />
++    <path android:fillColor="#070B18" android:pathData="M0,0h108v108h-108z" />
++    <path android:fillColor="#1D4ED8" android:fillAlpha="0.28" android:pathData="M54,54m-36,0a36,36 0,1 0,72 0a36,36 0,1 0,-72 0" />
++    <path android:fillColor="#7C3AED" android:fillAlpha="0.18" android:pathData="M74,34m-24,0a24,24 0,1 0,48 0a24,24 0,1 0,-48 0" />
++    <path android:fillColor="#FFFFFF" android:fillAlpha="0.85" android:pathData="M28,24m-1.5,0a1.5,1.5 0,1 0,3 0a1.5,1.5 0,1 0,-3 0" />
++    <path android:fillColor="#BAE6FD" android:fillAlpha="0.8" android:pathData="M82,22m-1.2,0a1.2,1.2 0,1 0,2.4 0a1.2,1.2 0,1 0,-2.4 0" />
++    <path android:fillColor="#DDD6FE" android:fillAlpha="0.75" android:pathData="M90,66m-1.4,0a1.4,1.4 0,1 0,2.8 0a1.4,1.4 0,1 0,-2.8 0" />
++    <path android:fillColor="#FFFFFF" android:fillAlpha="0.55" android:pathData="M20,78m-1.1,0a1.1,1.1 0,1 0,2.2 0a1.1,1.1 0,1 0,-2.2 0" />
++    <path android:fillColor="#FBCFE8" android:fillAlpha="0.8" android:pathData="M70,86m-1.2,0a1.2,1.2 0,1 0,2.4 0a1.2,1.2 0,1 0,-2.4 0" />
++    <path android:fillColor="#38BDF8" android:fillAlpha="0.35"
++        android:pathData="M38,81a16,3.6 0,1 0,32 0a16,3.6 0,1 0,-32 0" />
++    <group android:pivotX="54" android:pivotY="57" android:rotation="-16">
++        <path android:fillColor="#00000000" android:strokeColor="#F472B6" android:strokeAlpha="0.95"
++            android:strokeWidth="3.2"
++            android:pathData="M23,57a31,11.5 0,1 0,62 0a31,11.5 0,1 0,-62 0" />
+     </group>
++    <path android:fillColor="#22D3EE" android:pathData="M54,27L38,76L47.5,76L54,56Z" />
++    <path android:fillColor="#818CF8" android:pathData="M54,27L70,76L60.5,76L54,56Z" />
++    <path android:fillColor="#F8FAFC" android:pathData="M46.5,63.5h15v5h-15z" />
++    <path android:fillColor="#FBBF24" android:pathData="M83.8,48.5m-4.2,0a4.2,4.2 0,1 0,8.4 0a4.2,4.2 0,1 0,-8.4 0" />
++    <path android:fillColor="#FFFFFF" android:fillAlpha="0.9" android:pathData="M82.4,47.1m-1.3,0a1.3,1.3 0,1 0,2.6 0a1.3,1.3 0,1 0,-2.6 0" />
+ </vector>
+diff --git a/app/src/main/res/values-ar/strings.xml b/app/src/main/res/values-ar/strings.xml
+index 1835e73..2c88659 100644
+--- a/app/src/main/res/values-ar/strings.xml
++++ b/app/src/main/res/values-ar/strings.xml
+@@ -1,5 +1,5 @@
+ <resources>
+-    <string name="app_name">Mobile Harness</string>
++    <string name="app_name">FreeLLMAPI</string>
+ 
+     <!-- Navigation / Bottom Tabs -->
+     <string name="tab_projects">المشاريع</string>
+diff --git a/app/src/main/res/values-el/strings.xml b/app/src/main/res/values-el/strings.xml
+index fbee16b..a4d6a52 100644
+--- a/app/src/main/res/values-el/strings.xml
++++ b/app/src/main/res/values-el/strings.xml
+@@ -1,5 +1,5 @@
+ <resources>
+-    <string name="app_name">Mobile Harness</string>
++    <string name="app_name">FreeLLMAPI</string>
+ 
+     <!-- Navigation / Bottom Tabs -->
+     <string name="tab_projects">Έργα</string>
+diff --git a/app/src/main/res/values-es/strings.xml b/app/src/main/res/values-es/strings.xml
+index fe20be9..d128bb1 100644
+--- a/app/src/main/res/values-es/strings.xml
++++ b/app/src/main/res/values-es/strings.xml
+@@ -1,5 +1,5 @@
+ <resources>
+-    <string name="app_name">Mobile Harness</string>
++    <string name="app_name">FreeLLMAPI</string>
+ 
+     <!-- Navigation / Bottom Tabs -->
+     <string name="tab_projects">Proyectos</string>
+diff --git a/app/src/main/res/values-hi/strings.xml b/app/src/main/res/values-hi/strings.xml
+index 7a7e70e..ad03594 100644
+--- a/app/src/main/res/values-hi/strings.xml
++++ b/app/src/main/res/values-hi/strings.xml
+@@ -1,5 +1,5 @@
+ <resources>
+-    <string name="app_name">Mobile Harness</string>
++    <string name="app_name">FreeLLMAPI</string>
+ 
+     <!-- Navigation / Bottom Tabs -->
+     <string name="tab_projects">प्रोजेक्ट्स</string>
+diff --git a/app/src/main/res/values-ru/strings.xml b/app/src/main/res/values-ru/strings.xml
+index acf7368..9e038e0 100644
+--- a/app/src/main/res/values-ru/strings.xml
++++ b/app/src/main/res/values-ru/strings.xml
+@@ -1,5 +1,5 @@
+ <resources>
+-    <string name="app_name">Mobile Harness</string>
++    <string name="app_name">FreeLLMAPI</string>
+ 
+     <!-- Navigation / Bottom Tabs -->
+     <string name="tab_projects">Проекты</string>
+diff --git a/app/src/main/res/values-zh/strings.xml b/app/src/main/res/values-zh/strings.xml
+index 492772e..9093c1b 100644
+--- a/app/src/main/res/values-zh/strings.xml
++++ b/app/src/main/res/values-zh/strings.xml
+@@ -1,5 +1,5 @@
+ <resources>
+-    <string name="app_name">Mobile Harness</string>
++    <string name="app_name">FreeLLMAPI</string>
+ 
+     <!-- Navigation / Bottom Tabs -->
+     <string name="tab_projects">项目</string>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index efd9654..3685aef 100644
+index efd9654..bc07f66 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
 @@ -1,5 +1,5 @@
  <resources>
 -    <string name="app_name">Mobile Harness</string>
-+    <string name="app_name">Mobile Harness (Pool Spike)</string>
++    <string name="app_name">FreeLLMAPI</string>
  
      <!-- Navigation / Bottom Tabs -->
      <string name="tab_projects">Projects</string>
+@@ -107,7 +107,7 @@
+ 
+     <!-- Background & Runtime Onboarding -->
+     <string name="bg_setup_title">Prepare for reliable setup</string>
+-    <string name="bg_setup_subtitle">Setup time depends on the toolchains you choose next. You may leave Mobile Harness in the background while it works.</string>
++    <string name="bg_setup_subtitle">Setup time depends on the toolchains you choose next. You may leave FreeLLMAPI in the background while it works.</string>
+     <string name="bg_step_notifications">Notifications</string>
+     <string name="bg_step_background">Background</string>
+     <string name="bg_step_task_protection">Task protection</string>
+@@ -122,7 +122,7 @@
+     <string name="bg_notifications_settings">Open notification settings</string>
+     <string name="bg_notifications_skip">Continue without notifications</string>
+     <string name="bg_reliability_title">Background reliability</string>
+-    <string name="bg_reliability_desc">Allow Mobile Harness to continue a task when you lock the phone or switch to another app.</string>
++    <string name="bg_reliability_desc">Allow FreeLLMAPI to continue a task when you lock the phone or switch to another app.</string>
+     <string name="bg_reliability_privacy">You remain in control and can stop every task from its notification.</string>
+     <string name="bg_reliability_settings">Open battery settings</string>
+     <string name="bg_reliability_skip">Continue without battery exemption</string>
+@@ -134,7 +134,7 @@
+ 
+     <string name="runtime_setup_device_check_badge">DEVICE CHECK</string>
+     <string name="runtime_setup_device_ready_title">Ready to build on this phone</string>
+-    <string name="runtime_setup_device_ready_desc">Your phone meets the requirements. Choose your coding tools next and Mobile Harness will handle the setup.</string>
++    <string name="runtime_setup_device_ready_desc">Your phone meets the requirements. Choose your coding tools next and FreeLLMAPI will handle the setup.</string>
+     <string name="runtime_setup_sys_compat">System compatibility</string>
+     <string name="runtime_setup_device_ready">Your device is ready</string>
+     <string name="runtime_setup_device_unsupported">This device is unsupported</string>
+@@ -157,17 +157,17 @@
+     <string name="runtime_setup_coding_agent_badge">CODING AGENT</string>
+     <string name="runtime_setup_coding_agent_note">Only the selected optional agent is downloaded. You can install or switch agents later from Settings.</string>
+     <string name="runtime_setup_optional_toolchains_badge">OPTIONAL TOOLCHAINS</string>
+-    <string name="runtime_setup_install_btn">Install Mobile Harness</string>
++    <string name="runtime_setup_install_btn">Install FreeLLMAPI</string>
+ 
+     <!-- Setup and Runtime Installation Screens -->
+-    <string name="setup_mobile_harness">Set up Mobile Harness</string>
++    <string name="setup_mobile_harness">Set up FreeLLMAPI</string>
+     <string name="setup_local_badge">Local setup</string>
+     <string name="setup_build_workspace">Build your workspace</string>
+     <string name="setup_installation_progress">Installation progress</string>
+     <string name="setup_estimated_time">Estimated %1$s</string>
+     <string name="setup_time_minutes">%1$d–%2$d minutes</string>
+     <string name="setup_live_terminal">Live setup terminal</string>
+-    <string name="setup_background_note">You can leave Mobile Harness in the background and follow setup from the notification.</string>
++    <string name="setup_background_note">You can leave FreeLLMAPI in the background and follow setup from the notification.</string>
+     <string name="startup_msg_setting_up">Setting up your workspace</string>
+     <string name="startup_msg_preparing_tools">Preparing your coding tools</string>
+     <string name="startup_msg_almost_ready">Almost ready</string>
+@@ -186,14 +186,14 @@
+     <string name="runtime_msg_preparing_bridge">Preparing the Android runtime bridge</string>
+     <string name="runtime_msg_runtime_ready">Private runtime is ready</string>
+     <string name="runtime_msg_setup_complete">Setup complete</string>
+-    <string name="runtime_msg_resuming_setup">Resuming Mobile Harness setup</string>
++    <string name="runtime_msg_resuming_setup">Resuming FreeLLMAPI setup</string>
+     <string name="runtime_msg_downloading_generic">Downloading %1$s</string>
+     <string name="runtime_msg_installing_generic">Installing %1$s</string>
+     <!-- Provider onboarding -->
+     <string name="theme_toggle">Toggle theme</string>
+     <string name="provider_setup_settings_title">AI Provider &amp; Settings</string>
+     <string name="provider_device_title">Your phone is the workspace</string>
+-    <string name="provider_device_desc">Mobile Harness checks compatibility before downloading the private Linux runtime.</string>
++    <string name="provider_device_desc">FreeLLMAPI checks compatibility before downloading the private Linux runtime.</string>
+     <string name="provider_memory">Memory</string>
+     <string name="provider_memory_mode">%1$s GB usable · %2$s</string>
+     <string name="provider_full_mode">Full mode</string>
+@@ -204,7 +204,7 @@
+     <string name="provider_step_of">STEP %1$d OF %2$d</string>
+     <string name="provider_secure_setup">Secure setup</string>
+     <string name="provider_connect_ai">Connect your AI</string>
+-    <string name="provider_connect_ai_desc">Choose how Mobile Harness should access your coding model.</string>
++    <string name="provider_connect_ai_desc">Choose how FreeLLMAPI should access your coding model.</string>
+     <string name="provider_keys_secure">API keys are encrypted in Android secure storage.</string>
+     <string name="provider_continue">Continue</string>
+     <string name="provider_use_another_agent">Use another coding agent</string>
+@@ -238,7 +238,7 @@
+     <string name="provider_free"> FREE</string>
+     <string name="provider_encrypted_locally">Encrypted locally</string>
+     <string name="provider_endpoint_deepseek">DeepSeek Harness will connect through this API endpoint.</string>
+-    <string name="provider_endpoint_translate">Mobile Harness will translate Claude Code requests for this provider.</string>
++    <string name="provider_endpoint_translate">FreeLLMAPI will translate Claude Code requests for this provider.</string>
+     <string name="provider_endpoint_claude">Claude Code will connect through this API endpoint.</string>
+     <string name="provider_fixed_by">Fixed by %1$s</string>
+     <string name="provider_saved_key_placeholder">Saved securely — leave blank to keep it</string>
+@@ -271,7 +271,7 @@
+     <string name="agent_screen_title">AI Agent</string><string name="agent_status_testing">Testing…</string><string name="agent_status_attention">Attention</string><string name="agent_status_online">Online</string><string name="agent_status_not_tested">Not tested</string><string name="agent_provider_title">AI provider</string><string name="agent_custom_api_settings">Custom API settings</string><string name="agent_endpoint_protocol">Endpoint &amp; protocol</string><string name="agent_model_access">Model &amp; access</string><string name="agent_discovering">Discovering…</string><string name="agent_discover_models">Discover models</string><string name="agent_models_count">%1$d models</string><string name="agent_ai_model">AI model</string><string name="agent_select_model">Select or type a model ID</string><string name="agent_subscription_token">Subscription token</string><string name="agent_credentials">Credentials</string><string name="agent_test_connection">Test connection</string><string name="agent_runtime_updates">Runtime updates</string><string name="agent_updates_current">Installed agents stay current</string><string name="agent_check_updates">Check updates</string><string name="agent_security_footer">API keys encrypted in Android secure storage · Terminal is accessible from any project</string><string name="agent_approval_footer">Automatic tool approval · Runs inside the private Linux workspace</string>
+     <string name="projects_importing">Importing…</string><string name="projects_zip_file">ZIP file</string><string name="projects_cloning">Cloning…</string><string name="projects_git_url">Git URL</string><string name="projects_github_account">GitHub · @%1$s</string><string name="projects_connect_github">Connect GitHub</string><string name="projects_browse_repositories">Browse public and private repositories</string><string name="projects_sign_in_repositories">Sign in to access your repositories</string>
+     <string name="agent_not_installed">%1$s is not installed</string><string name="agent_install_description">Install its %1$s agent package to use it with your existing projects.</string><string name="agent_install_action">Install %1$s</string>
+-    <string name="agent_installing_binary">Installing agent binary…</string><string name="chat_welcome">Hi! Tell me what you want to build or change.</string><string name="chat_message_agent">Message %1$s…</string><string name="workspace_files">Files</string><string name="workspace_no_files">No files yet</string><string name="workspace_no_files_description">Ask your coding agent to create something in this project.</string><string name="workspace_project_terminal">Project Terminal</string><string name="workspace_terminal_ready">Mobile Harness Terminal ready.\nType a bash command below or tap a quick command chip above.</string><string name="workspace_preview_url">Preview URL</string><string name="workspace_preview_not_running">Preview not running</string><string name="workspace_preview_not_running_description">Enter a localhost URL above, or start a local web server in the project Terminal.</string>
++    <string name="agent_installing_binary">Installing agent binary…</string><string name="chat_welcome">Hi! Tell me what you want to build or change.</string><string name="chat_message_agent">Message %1$s…</string><string name="workspace_files">Files</string><string name="workspace_no_files">No files yet</string><string name="workspace_no_files_description">Ask your coding agent to create something in this project.</string><string name="workspace_project_terminal">Project Terminal</string><string name="workspace_terminal_ready">FreeLLMAPI Terminal ready.\nType a bash command below or tap a quick command chip above.</string><string name="workspace_preview_url">Preview URL</string><string name="workspace_preview_not_running">Preview not running</string><string name="workspace_preview_not_running_description">Enter a localhost URL above, or start a local web server in the project Terminal.</string>
+     <string name="agent_connection_verified">%1$s connection verified.</string><string name="agent_status_verified">Verified</string>
+     <string name="chat_attach_files">Attach files</string><string name="chat_take_photo">Take photo</string><string name="chat_choose_files">Choose files</string><string name="chat_camera_unavailable">No camera app is available</string>
+     <string name="export_busy">Stop the running task, terminal command, build, or file save before exporting.</string>
+diff --git a/app/src/main/res/values/strings_backup.xml b/app/src/main/res/values/strings_backup.xml
+index fd37083..2610180 100644
+--- a/app/src/main/res/values/strings_backup.xml
++++ b/app/src/main/res/values/strings_backup.xml
+@@ -40,11 +40,11 @@
+     <string name="backup_error_open_output">Could not write the backup file</string>
+     <string name="backup_error_open_input">Could not open the backup file</string>
+     <string name="backup_error_wrong_password">Wrong password</string>
+-    <string name="backup_error_newer">This backup is from a newer version of Mobile Harness. Update the app first.</string>
++    <string name="backup_error_newer">This backup is from a newer version of FreeLLMAPI. Update the app first.</string>
+     <string name="backup_error_space">Not enough free storage. It needs about %1$s.</string>
+-    <string name="backup_error_invalid">This file isn\'t a Mobile Harness backup, or it is damaged.</string>
+-    <string name="backup_notification_backing_up">Backing up Mobile Harness</string>
+-    <string name="backup_notification_restoring">Restoring Mobile Harness</string>
++    <string name="backup_error_invalid">This file isn\'t a FreeLLMAPI backup, or it is damaged.</string>
++    <string name="backup_notification_backing_up">Backing up FreeLLMAPI</string>
++    <string name="backup_notification_restoring">Restoring FreeLLMAPI</string>
+     <string name="backup_notification_backup_done">Backup complete</string>
+     <string name="backup_notification_restore_done">Restore complete</string>
+     <string name="backup_notification_backup_failed">Backup failed</string>
+diff --git a/app/src/main/res/values/strings_fixes.xml b/app/src/main/res/values/strings_fixes.xml
+index 021f6de..2da0b06 100644
+--- a/app/src/main/res/values/strings_fixes.xml
++++ b/app/src/main/res/values/strings_fixes.xml
+@@ -6,7 +6,7 @@
+     <string name="git_commit_push_title">Commit &amp; push</string>
+     <string name="git_commit_push_description">Stages every change, commits it and pushes the current branch to origin. Uses the GitHub account connected in Settings.</string>
+     <string name="git_commit_message">Commit message</string>
+-    <string name="git_default_commit_message">Update from Mobile Harness</string>
++    <string name="git_default_commit_message">Update from FreeLLMAPI</string>
+     <string name="git_commit_push_action">Commit &amp; push</string>
+     <string name="git_push_started">Committing and pushing… see the terminal for progress</string>
+     <string name="git_push_done">Changes pushed</string>
+diff --git a/app/src/main/res/values/strings_messages.xml b/app/src/main/res/values/strings_messages.xml
+index c631273..d916052 100644
+--- a/app/src/main/res/values/strings_messages.xml
++++ b/app/src/main/res/values/strings_messages.xml
+@@ -31,7 +31,7 @@
+     <string name="vm_installer_start_failed">Could not start the Android installer</string>
+     <string name="vm_update_download_failed">Update download failed</string>
+     <string name="vm_setup_offline">Connect to Wi-Fi or mobile data, then try again. Internet is required to finish the first-time setup.</string>
+-    <string name="vm_setup_generic_error">Something went wrong while preparing Mobile Harness. Please try again.</string>
++    <string name="vm_setup_generic_error">Something went wrong while preparing FreeLLMAPI. Please try again.</string>
+     <string name="vm_antigravity_sign_in_first">Sign in to Antigravity first</string>
+     <string name="vm_stop_agent_before_switching">Stop the current agent before switching.</string>
+     <string name="vm_preparing_named">Preparing %1$s…</string>
+diff --git a/app/src/main/res/values/strings_recovery.xml b/app/src/main/res/values/strings_recovery.xml
+index e22744e..5f691fe 100644
+--- a/app/src/main/res/values/strings_recovery.xml
++++ b/app/src/main/res/values/strings_recovery.xml
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+-    <string name="recovery_title">Mobile Harness did not start correctly</string>
++    <string name="recovery_title">FreeLLMAPI did not start correctly</string>
+     <string name="recovery_body">The app closed or froze several times while starting. Your projects, files, API keys and Linux runtime are still on this phone.</string>
+     <string name="recovery_try_again">Try again</string>
+     <string name="recovery_hide_chats">Start without chat history</string>
+diff --git a/app/src/main/res/values/strings_runtime.xml b/app/src/main/res/values/strings_runtime.xml
+index b2f6727..fc56dc6 100644
+--- a/app/src/main/res/values/strings_runtime.xml
++++ b/app/src/main/res/values/strings_runtime.xml
+@@ -1,7 +1,7 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+-    <string name="rt_install_incomplete">Core runtime setup is incomplete. Reopen Mobile Harness to repair it.</string>
+-    <string name="rt_install_unsupported_arch">Unsupported architecture: Mobile Harness requires an ARM64 device or ARM64 emulator</string>
++    <string name="rt_install_incomplete">Core runtime setup is incomplete. Reopen FreeLLMAPI to repair it.</string>
++    <string name="rt_install_unsupported_arch">Unsupported architecture: FreeLLMAPI requires an ARM64 device or ARM64 emulator</string>
+     <string name="rt_install_preparing_runtime">Preparing the private development runtime</string>
+     <string name="rt_install_unpacking_core">Verifying and unpacking the Core runtime</string>
+     <string name="rt_install_git_base_tools">Installing Git and base tools</string>
+@@ -45,28 +45,28 @@
+     <string name="rt_install_runtime_ready">Private runtime is ready</string>
+     <string name="rt_install_download_failed_http">Download failed with HTTP %1$d</string>
+     <string name="rt_setup_preparing_workspace">Preparing your private coding workspace</string>
+-    <string name="rt_setup_ready">Mobile Harness is ready</string>
++    <string name="rt_setup_ready">FreeLLMAPI is ready</string>
+     <string name="rt_setup_offline">Connect to Wi-Fi or mobile data, then resume setup.</string>
+-    <string name="rt_setup_dpkg_interrupted">Android interrupted Linux setup. Mobile Harness will repair it when you try again.</string>
+-    <string name="rt_setup_failed_generic">Mobile Harness could not finish setup.</string>
++    <string name="rt_setup_dpkg_interrupted">Android interrupted Linux setup. FreeLLMAPI will repair it when you try again.</string>
++    <string name="rt_setup_failed_generic">FreeLLMAPI could not finish setup.</string>
+     <string name="rt_setup_paused">Setup paused</string>
+-    <string name="rt_setup_notification_title">Setting up Mobile Harness</string>
++    <string name="rt_setup_notification_title">Setting up FreeLLMAPI</string>
+     <string name="rt_setup_stop">Stop setup</string>
+     <string name="rt_setup_needs_attention">Setup needs attention</string>
+     <string name="rt_setup_ready_detail">Your private coding workspace is ready.</string>
+-    <string name="rt_setup_channel_name">Mobile Harness setup</string>
++    <string name="rt_setup_channel_name">FreeLLMAPI setup</string>
+     <string name="rt_setup_channel_description">Shows download and installation progress for the private coding environment</string>
+     <string name="rt_exec_default_project">your project</string>
+-    <string name="rt_exec_default_title">Mobile Harness is working</string>
++    <string name="rt_exec_default_title">FreeLLMAPI is working</string>
+     <string name="rt_exec_stopping">Stopping safely…</string>
+     <string name="rt_exec_working_in">Working in %1$s</string>
+     <string name="rt_exec_task_completed">Task completed</string>
+-    <string name="rt_exec_finished_in">Mobile Harness finished working in %1$s.</string>
++    <string name="rt_exec_finished_in">FreeLLMAPI finished working in %1$s.</string>
+     <string name="rt_exec_task_attention">Task needs attention</string>
+-    <string name="rt_exec_could_not_finish">Mobile Harness could not finish the task.</string>
++    <string name="rt_exec_could_not_finish">FreeLLMAPI could not finish the task.</string>
+     <string name="rt_exec_stop_task">Stop task</string>
+     <string name="rt_exec_channel_running">Running coding tasks</string>
+-    <string name="rt_exec_channel_running_description">Shows progress while Mobile Harness is working in the background</string>
++    <string name="rt_exec_channel_running_description">Shows progress while FreeLLMAPI is working in the background</string>
+     <string name="rt_exec_channel_results">Task results</string>
+     <string name="rt_exec_channel_results_description">Notifies you when a coding task finishes or needs attention</string>
+     <string name="rt_bridge_starting">Starting %1$s…</string>
+@@ -136,7 +136,7 @@
+     <string name="rt_update_checksum_failed">Downloaded APK failed its SHA-256 verification</string>
+     <string name="rt_update_prepare_failed">Could not prepare the downloaded update</string>
+     <string name="rt_update_invalid_apk">Downloaded file is not a valid APK</string>
+-    <string name="rt_update_package_mismatch">Update package name does not match Mobile Harness</string>
++    <string name="rt_update_package_mismatch">Update package name does not match FreeLLMAPI</string>
+     <string name="rt_update_version_mismatch">Update version does not match its manifest</string>
+     <string name="rt_update_signature_mismatch">Update is not signed with the installed app\'s signing key</string>
+     <string name="rt_api_http_public">Plain http:// is only allowed for local network addresses (like 192.168.x.x, 10.x.x.x, Tailscale or .local). Use https:// for this server.</string>
+diff --git a/app/src/main/res/values/strings_workspace.xml b/app/src/main/res/values/strings_workspace.xml
+index 6b77d07..cf9be44 100644
+--- a/app/src/main/res/values/strings_workspace.xml
++++ b/app/src/main/res/values/strings_workspace.xml
+@@ -48,7 +48,7 @@
+     <string name="ws_setup_expand_details">Expand setup details</string>
+     <string name="ws_jump_to_latest">Jump to latest</string>
+     <string name="ws_error_offline">You\'re offline</string>
+-    <string name="ws_error_start_failed">Mobile Harness couldn\'t finish starting</string>
++    <string name="ws_error_start_failed">FreeLLMAPI couldn\'t finish starting</string>
+     <string name="ws_error_try_again_msg">Please try again.</string>
+     <string name="ws_setup_log_copied">Setup log copied</string>
+     <string name="ws_copy_setup_logs">Copy setup logs</string>
+@@ -70,7 +70,7 @@
+     <string name="ws_github_signin">Sign in with GitHub</string>
+     <string name="ws_github_starting">Starting GitHub sign-in…</string>
+     <string name="ws_github_enter_code">Enter this one-time code in the GitHub page opened in your browser.</string>
+-    <string name="ws_github_tap_code">Tap the code to copy it. Mobile Harness will connect automatically after approval.</string>
++    <string name="ws_github_tap_code">Tap the code to copy it. FreeLLMAPI will connect automatically after approval.</string>
+     <string name="ws_github_new_code">Generate new code</string>
+     <string name="ws_github_select_repo">Select a repository</string>
+     <string name="ws_github_refresh_repos">Refresh repositories</string>
+@@ -79,9 +79,9 @@
+     <string name="ws_repo_public">Public</string>
+     <string name="ws_disconnect">Disconnect</string>
+     <string name="ws_update_to">Update to %1$s</string>
+-    <string name="ws_update_default_notes">Get the latest improvements and fixes for Mobile Harness.</string>
++    <string name="ws_update_default_notes">Get the latest improvements and fixes for FreeLLMAPI.</string>
+     <string name="ws_update_download_size">Download size: %1$s</string>
+-    <string name="ws_update_allow_unknown_apps">Allow ‘Install unknown apps’ for Mobile Harness. Without this permission, Android will not install the update.</string>
++    <string name="ws_update_allow_unknown_apps">Allow ‘Install unknown apps’ for FreeLLMAPI. Without this permission, Android will not install the update.</string>
+     <string name="ws_update_downloading_progress">Downloading %1$s / %2$s · %3$d%%</string>
+     <string name="ws_update_downloading">Downloading %1$s</string>
+     <string name="ws_update_verified_installing">Download verified. Opening Android installer…</string>
+@@ -149,7 +149,7 @@
+     <string name="ws_project_files">Project files</string>
+     <string name="ws_review_ai_changes">Review everything the AI changed.</string>
+     <string name="ws_no_changes_yet">No changes yet</string>
+-    <string name="ws_no_changes_desc">Ask Mobile Harness to update your project.</string>
++    <string name="ws_no_changes_desc">Ask FreeLLMAPI to update your project.</string>
+     <string name="ws_hide_diff">Hide line-by-line diff</string>
+     <string name="ws_tap_review_diff">Tap to review diff</string>
+     <string name="ws_undo_file">Undo file</string>
 diff --git a/app/src/test/java/com/jarves/mh/runtime/AntigravityBridgeTest.kt b/app/src/test/java/com/jarves/mh/runtime/AntigravityBridgeTest.kt
-index ef7ac49..ee08ca5 100644
+index ef7ac49..85aef1c 100644
 --- a/app/src/test/java/com/jarves/mh/runtime/AntigravityBridgeTest.kt
 +++ b/app/src/test/java/com/jarves/mh/runtime/AntigravityBridgeTest.kt
-@@ -237,4 +237,110 @@ class AntigravityBridgeTest {
+@@ -237,4 +237,141 @@ class AntigravityBridgeTest {
          // agy prints this, ignores --conversation and continues on its own.
          assertTrue(!isStaleAntigravityConversation("warning: conversation \"0f0e6a52\" not found"))
      }
@@ -1488,6 +2084,37 @@ index ef7ac49..ee08ca5 100644
 +            models,
 +        )
 +        assertTrue(models.none { it in setOf("Low", "Medium", "High", "XHigh") })
++    }
++
++    @Test
++    fun `base url normalization adds scheme and detects local endpoints`() {
++        assertEquals("http://127.0.0.1:3001", normalizeGeminiBaseUrl("127.0.0.1:3001"))
++        assertTrue(isLocalGeminiBaseUrl("http://127.0.0.1:3001"))
++        assertTrue(isLocalGeminiBaseUrl("http://localhost:3001"))
++        assertTrue(isLocalGeminiBaseUrl("localhost"))
++        assertTrue(isLocalGeminiBaseUrl("http://[::1]:3001"))
++        assertTrue(!isLocalGeminiBaseUrl("http://192.168.1.10:3001"))
++        assertTrue(!isLocalGeminiBaseUrl("https://example.com"))
++    }
++
++    @Test
++    fun `fallback models use display names agy accepts`() {
++        assertTrue(ANTIGRAVITY_API_KEY_FALLBACK_MODELS.isNotEmpty())
++        assertTrue(ANTIGRAVITY_API_KEY_FALLBACK_MODELS.all { it.contains(" (") && it.endsWith(")") })
++        assertTrue("Gemini 4 Neon (High)" in ANTIGRAVITY_API_KEY_FALLBACK_MODELS)
++    }
++
++    @Test
++    fun `api-key mode explains unreachable FreeLLMAPI and pool limits`() {
++        val refused = antigravityFriendlyError(
++            "dial tcp 127.0.0.1:3001: connect: connection refused",
++            apiKeyMode = true,
++        )
++        assertTrue("Start it in Termux" in refused)
++        val limited = antigravityFriendlyError("429 rate limit exceeded", apiKeyMode = true)
++        assertTrue("pool hit its free limits" in limited)
++        val rejected = antigravityFriendlyError("401 Unauthorized: invalid api key", apiKeyMode = true)
++        assertTrue("rejected the key" in rejected)
 +    }
 +
 +    @Test
