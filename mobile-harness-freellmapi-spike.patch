@@ -1215,10 +1215,18 @@ index fe4ecf6..8ca7e0b 100644
      }.distinct().toList()
  }
 diff --git a/app/src/main/java/com/jarves/mh/ui/PocketDevApp.kt b/app/src/main/java/com/jarves/mh/ui/PocketDevApp.kt
-index 649d01d..71a53f8 100644
+index 649d01d..ddaf139 100644
 --- a/app/src/main/java/com/jarves/mh/ui/PocketDevApp.kt
 +++ b/app/src/main/java/com/jarves/mh/ui/PocketDevApp.kt
-@@ -376,6 +376,8 @@ fun PocketDevApp(viewModel: MainViewModel = viewModel()) {
+@@ -130,6 +130,7 @@ import androidx.compose.material.icons.filled.BatterySaver
+ import androidx.compose.material.icons.filled.PlayArrow
+ import androidx.compose.material.icons.filled.Preview
+ import androidx.compose.material.icons.filled.Refresh
++import androidx.compose.material.icons.filled.RocketLaunch
+ import androidx.compose.material.icons.filled.Search
+ import androidx.compose.material.icons.filled.Save
+ import androidx.compose.material.icons.filled.Settings
+@@ -376,6 +377,8 @@ fun PocketDevApp(viewModel: MainViewModel = viewModel()) {
                  onSetLanguage = viewModel::setLanguage,
                  onStartLogin = viewModel::startAntigravityLogin,
                  onSubmitCode = viewModel::submitAntigravityCode,
@@ -1227,7 +1235,7 @@ index 649d01d..71a53f8 100644
                  onContinue = viewModel::finishAntigravityOnboarding,
                  onSkip = viewModel::skipOnboarding,
                  onSelectAgent = viewModel::chooseOnboardingAgent,
-@@ -512,6 +514,8 @@ private fun AntigravityOnboardingScreen(
+@@ -512,6 +515,8 @@ private fun AntigravityOnboardingScreen(
      onSetLanguage: (String) -> Unit,
      onStartLogin: () -> Unit,
      onSubmitCode: (String) -> Unit,
@@ -1236,7 +1244,7 @@ index 649d01d..71a53f8 100644
      onContinue: () -> Unit,
      onSkip: () -> Unit,
      onSelectAgent: (AgentKind) -> Unit,
-@@ -519,6 +523,8 @@ private fun AntigravityOnboardingScreen(
+@@ -519,6 +524,8 @@ private fun AntigravityOnboardingScreen(
  ) {
      val clipboard = LocalClipboardManager.current
      var code by rememberSaveable { mutableStateOf("") }
@@ -1245,7 +1253,7 @@ index 649d01d..71a53f8 100644
      var showAgentPicker by rememberSaveable { mutableStateOf(false) }
      if (showAgentPicker) {
          AgentSwitchSheet(
-@@ -545,62 +551,119 @@ private fun AntigravityOnboardingScreen(
+@@ -545,62 +552,119 @@ private fun AntigravityOnboardingScreen(
              Modifier.fillMaxSize().padding(padding).padding(24.dp).verticalScroll(rememberScrollState()),
              verticalArrangement = Arrangement.spacedBy(14.dp),
          ) {
@@ -1411,7 +1419,7 @@ index 649d01d..71a53f8 100644
                      }
                  }
              }
-@@ -634,7 +697,7 @@ private fun InitialLanguageSetupScreen(
+@@ -634,7 +698,7 @@ private fun InitialLanguageSetupScreen(
                      Row(verticalAlignment = Alignment.CenterVertically) {
                          BrandMark(compact = true)
                          Spacer(Modifier.width(9.dp))
@@ -1420,7 +1428,7 @@ index 649d01d..71a53f8 100644
                      }
                  },
                  actions = {
-@@ -926,7 +989,7 @@ private fun BackgroundTaskSetupScreen(
+@@ -926,7 +990,7 @@ private fun BackgroundTaskSetupScreen(
                      Row(verticalAlignment = Alignment.CenterVertically) {
                          BrandMark(compact = true)
                          Spacer(Modifier.width(9.dp))
@@ -1429,7 +1437,7 @@ index 649d01d..71a53f8 100644
                      }
                  },
                  actions = {
-@@ -1202,7 +1265,7 @@ private fun RuntimeSetupPromptScreen(
+@@ -1202,7 +1266,7 @@ private fun RuntimeSetupPromptScreen(
                      Row(verticalAlignment = Alignment.CenterVertically) {
                          BrandMark(compact = true)
                          Spacer(Modifier.width(9.dp))
@@ -1438,7 +1446,7 @@ index 649d01d..71a53f8 100644
                      }
                  },
                  navigationIcon = {
-@@ -2421,7 +2484,7 @@ private fun StartupErrorScreen(
+@@ -2421,7 +2485,7 @@ private fun StartupErrorScreen(
                      Row(verticalAlignment = Alignment.CenterVertically) {
                          BrandMark(compact = true)
                          Spacer(Modifier.width(9.dp))
@@ -1447,7 +1455,7 @@ index 649d01d..71a53f8 100644
                      }
                  },
                  actions = {
-@@ -2599,6 +2662,8 @@ private fun RootScreenHost(
+@@ -2599,6 +2663,8 @@ private fun RootScreenHost(
                      onRefreshAntigravityModels = viewModel::refreshAntigravityModels,
                      onSetAntigravityModel = viewModel::setAntigravityModel,
                      onSetAntigravityEffort = viewModel::setAntigravityEffort,
@@ -1456,7 +1464,7 @@ index 649d01d..71a53f8 100644
                      onOpenMcpServers = onOpenMcpServers,
                  )
                  RootScreen.SETTINGS -> SettingsScreen(
-@@ -3678,7 +3743,7 @@ private fun ProjectsScreen(
+@@ -3678,7 +3744,7 @@ private fun ProjectsScreen(
          topBar = {
              TopAppBar(
                  modifier = Modifier.padding(top = 8.dp),
@@ -1465,7 +1473,7 @@ index 649d01d..71a53f8 100644
                  colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
              )
          },
-@@ -3844,7 +3909,7 @@ private fun ProjectsScreen(
+@@ -3844,7 +3910,7 @@ private fun ProjectsScreen(
                              }
                              Spacer(Modifier.width(12.dp))
                              Column(Modifier.weight(1f)) {
@@ -1474,7 +1482,7 @@ index 649d01d..71a53f8 100644
                                  Text(stringResource(R.string.ws_update_ready), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                              }
                              Text(stringResource(R.string.ws_update), color = PocketOrange, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-@@ -7608,8 +7673,8 @@ private fun BrandMark(modifier: Modifier = Modifier, compact: Boolean = false) {
+@@ -7608,8 +7674,8 @@ private fun BrandMark(modifier: Modifier = Modifier, compact: Boolean = false) {
          contentAlignment = Alignment.Center,
      ) {
          Icon(
