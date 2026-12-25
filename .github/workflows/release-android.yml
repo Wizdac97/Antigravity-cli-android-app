@@ -1,7 +1,9 @@
-name: Build and publish signed Android release
+name: Build Android APK (release or preview)
 
 on:
   push:
+    branches:
+      - main
     tags:
       - "v*"
   workflow_dispatch:
@@ -12,7 +14,7 @@ on:
         type: string
         default: "v0.1.0"
       publish:
-        description: "Publish a GitHub Release after the signed APK builds"
+        description: "Publish a GitHub Release after the permanently signed APK builds"
         required: true
         type: boolean
         default: true
@@ -25,18 +27,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - name: Validate release signing secrets
-        env:
-          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: |
-          test -n "$KEYSTORE_B64" || { echo "::error::Missing ANDROID_KEYSTORE_BASE64"; exit 1; }
-          test -n "$STORE_PASSWORD" || { echo "::error::Missing ANDROID_KEYSTORE_PASSWORD"; exit 1; }
-          test -n "$KEY_ALIAS" || { echo "::error::Missing ANDROID_KEY_ALIAS"; exit 1; }
-          test -n "$KEY_PASSWORD" || { echo "::error::Missing ANDROID_KEY_PASSWORD"; exit 1; }
-
       - name: Checkout project
         uses: actions/checkout@v4
 
@@ -70,24 +60,53 @@ jobs:
           "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \
             "platform-tools" "platforms;android-36" "build-tools;35.0.0" \
             "ndk;28.2.13676358" "cmake;3.22.1"
+          echo "$SDK_ROOT/build-tools/35.0.0" >> "$GITHUB_PATH"
 
-      - name: Configure release signing key
+      - name: Configure permanent or temporary APK signing
+        id: signing
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          echo "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/release-upload.jks"
-          test -s "$RUNNER_TEMP/release-upload.jks"
+          if [[ -n "$KEYSTORE_B64" && -n "$STORE_PASSWORD" && -n "$KEY_ALIAS" && -n "$KEY_PASSWORD" ]]; then
+            echo "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/release-upload.jks"
+            test -s "$RUNNER_TEMP/release-upload.jks"
+            {
+              echo "MH_UPLOAD_STORE_FILE=$RUNNER_TEMP/release-upload.jks"
+              echo "MH_UPLOAD_STORE_PASSWORD=$STORE_PASSWORD"
+              echo "MH_UPLOAD_KEY_ALIAS=$KEY_ALIAS"
+              echo "MH_UPLOAD_KEY_PASSWORD=$KEY_PASSWORD"
+            } >> "$GITHUB_ENV"
+            echo "release_mode=official" >> "$GITHUB_OUTPUT"
+            echo "Using the repository's permanent Android signing key."
+          else
+            echo "::warning::Android signing secrets are incomplete or absent. Building a one-off preview APK; this signing identity cannot be reused for future updates."
+            PREVIEW_STORE_PASSWORD="$(openssl rand -hex 24)"
+            PREVIEW_KEY_PASSWORD="$(openssl rand -hex 24)"
+            PREVIEW_KEYSTORE="$RUNNER_TEMP/preview-upload.jks"
+            keytool -genkeypair -noprompt -v \
+              -keystore "$PREVIEW_KEYSTORE" -storetype JKS \
+              -storepass "$PREVIEW_STORE_PASSWORD" \
+              -keypass "$PREVIEW_KEY_PASSWORD" \
+              -alias preview-upload -keyalg RSA -keysize 3072 -validity 3650 \
+              -dname "CN=Antigravity CLI CI Preview, OU=CI, O=Antigravity, C=US"
+            {
+              echo "MH_UPLOAD_STORE_FILE=$PREVIEW_KEYSTORE"
+              echo "MH_UPLOAD_STORE_PASSWORD=$PREVIEW_STORE_PASSWORD"
+              echo "MH_UPLOAD_KEY_ALIAS=preview-upload"
+              echo "MH_UPLOAD_KEY_PASSWORD=$PREVIEW_KEY_PASSWORD"
+            } >> "$GITHUB_ENV"
+            echo "release_mode=preview" >> "$GITHUB_OUTPUT"
+          fi
 
-      - name: Run release unit tests and build signed online APK
+      - name: Run release unit tests and build APK
         working-directory: mobile-harness-build
-        env:
-          MH_UPLOAD_STORE_FILE: ${{ runner.temp }}/release-upload.jks
-          MH_UPLOAD_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          MH_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          MH_UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          RELEASE_TAG="${GITHUB_REF_NAME}"
+          RELEASE_TAG="$GITHUB_REF_NAME"
           if [[ "$GITHUB_REF_TYPE" != "tag" ]]; then RELEASE_TAG="${{ inputs.release_tag }}"; fi
+          if [[ -z "$RELEASE_TAG" ]]; then RELEASE_TAG="v0.1.0-preview.${GITHUB_RUN_NUMBER}"; fi
           VERSION="${RELEASE_TAG#v}"
           ./gradlew --no-daemon testOnlineReleaseUnitTest assembleOnlineRelease \
             -PappVersionCode="$GITHUB_RUN_NUMBER" -PappVersionName="$VERSION" \
@@ -97,18 +116,18 @@ jobs:
           apksigner verify --verbose --print-certs "$APK"
           sha256sum "$APK" > "$APK.sha256"
 
-      - name: Upload signed APK artifact
+      - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: antigravity-cli-android-release
+          name: antigravity-cli-android-${{ steps.signing.outputs.release_mode }}
           path: |
             mobile-harness-build/app/build/outputs/apk/online/release/app-online-release.apk
             mobile-harness-build/app/build/outputs/apk/online/release/app-online-release.apk.sha256
           if-no-files-found: error
           retention-days: 30
 
-      - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v') || inputs.publish == true
+      - name: Publish official GitHub Release
+        if: steps.signing.outputs.release_mode == 'official' && (startsWith(github.ref, 'refs/tags/v') || inputs.publish == true)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.release_tag }}
