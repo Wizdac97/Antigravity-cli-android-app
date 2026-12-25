@@ -6,7 +6,7 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/build-spike-apk.yml"
-      - "docs/mobile-harness-freellmapi-spike.patch"
+      - "mobile-harness-freellmapi-spike.patch"
 
 permissions:
   contents: read
@@ -31,8 +31,8 @@ jobs:
       - name: Apply FreeLLMAPI spike patch
         working-directory: mobile-harness-build
         run: |
-          git apply --check "$GITHUB_WORKSPACE/docs/mobile-harness-freellmapi-spike.patch"
-          git apply "$GITHUB_WORKSPACE/docs/mobile-harness-freellmapi-spike.patch"
+          git apply --check "$GITHUB_WORKSPACE/mobile-harness-freellmapi-spike.patch"
+          git apply "$GITHUB_WORKSPACE/mobile-harness-freellmapi-spike.patch"
           git status -s
 
       - name: Set up JDK 17
@@ -71,7 +71,7 @@ jobs:
           {
             echo "## FreeLLMAPI Spike Debug APK"
             echo "- Upstream commit: \`60e1172\`"
-            echo "- Patch SHA-256: \`$(sha256sum "$GITHUB_WORKSPACE/docs/mobile-harness-freellmapi-spike.patch" | awk '{print $1}')\`"
+            echo "- Patch SHA-256: \`$(sha256sum "$GITHUB_WORKSPACE/mobile-harness-freellmapi-spike.patch" | awk '{print $1}')\`"
             echo "- APK: \`$APK\`"
             echo "- Size: \`$SIZE\` ($BYTES bytes)"
             echo "- SHA-256: \`$SHA\`"
