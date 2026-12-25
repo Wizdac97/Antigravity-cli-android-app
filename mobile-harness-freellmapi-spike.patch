@@ -1,0 +1,1356 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index fcf6d77..7075a2a 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -78,15 +78,15 @@ android {
+     }
+ 
+     defaultConfig {
+-        applicationId = "com.jarves.mh"
++        applicationId = "com.wizdac.antigravitypool"
+         minSdk = 28
+         // The direct APK retains the proven target-28 PRoot execution path. The
+         // Play build targets current Android while its runtime path is validated.
+         targetSdk = if (playBuild) 36 else 28
+         // Keep literal defaults so F-Droid's static manifest parser can detect
+         // the tagged release. Gradle properties may still override Play builds.
+-        versionCode = 12
+-        versionName = "1.0.11"
++        versionCode = 1
++        versionName = "0.1.0-spike"
+         providers.gradleProperty("appVersionCode").orNull?.toIntOrNull()?.let { versionCode = it }
+         providers.gradleProperty("appVersionName").orNull?.let { versionName = it }
+ 
+diff --git a/app/src/main/cpp/CMakeLists.txt b/app/src/main/cpp/CMakeLists.txt
+index 1f6557b..749bc13 100644
+--- a/app/src/main/cpp/CMakeLists.txt
++++ b/app/src/main/cpp/CMakeLists.txt
+@@ -25,7 +25,7 @@ set_target_properties(talloc PROPERTIES OUTPUT_NAME talloc SOVERSION 2)
+ 
+ add_library(android-shmem SHARED "${SHM_ROOT}/shmem.c")
+ target_include_directories(android-shmem PUBLIC "${SHM_ROOT}")
+-target_compile_definitions(android-shmem PRIVATE _PATH_TMP="/data/data/com.jarves.mh/cache/")
++target_compile_definitions(android-shmem PRIVATE _PATH_TMP="/data/data/com.wizdac.antigravitypool/cache/")
+ target_link_libraries(android-shmem PRIVATE log android)
+ 
+ set(PROOT_SOURCES
+diff --git a/app/src/main/java/com/jarves/mh/backup/BackupService.kt b/app/src/main/java/com/jarves/mh/backup/BackupService.kt
+index 8be43ef..9e801ce 100644
+--- a/app/src/main/java/com/jarves/mh/backup/BackupService.kt
++++ b/app/src/main/java/com/jarves/mh/backup/BackupService.kt
+@@ -286,7 +286,7 @@ class BackupService : Service() {
+     private fun acquireWakeLock() {
+         if (wakeLock?.isHeld == true) return
+         wakeLock = getSystemService(PowerManager::class.java)
+-            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "com.jarves.mh:backup")
++            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "com.wizdac.antigravitypool:backup")
+             .apply { acquire(MAX_WAKE_LOCK_MS) }
+     }
+ 
+@@ -306,8 +306,8 @@ class BackupService : Service() {
+     override fun onBind(intent: Intent?): IBinder? = null
+ 
+     companion object {
+-        const val ACTION_START = "com.jarves.mh.START_BACKUP"
+-        const val ACTION_STOP = "com.jarves.mh.STOP_BACKUP"
++        const val ACTION_START = "com.wizdac.antigravitypool.START_BACKUP"
++        const val ACTION_STOP = "com.wizdac.antigravitypool.STOP_BACKUP"
+         const val EXTRA_OPERATION = "operation"
+         const val EXTRA_INCLUDE_SETTINGS = "include_settings"
+         private const val CHANNEL_ID = "backup"
+diff --git a/app/src/main/java/com/jarves/mh/data/AppPreferences.kt b/app/src/main/java/com/jarves/mh/data/AppPreferences.kt
+index 550774e..8d0cfe9 100644
+--- a/app/src/main/java/com/jarves/mh/data/AppPreferences.kt
++++ b/app/src/main/java/com/jarves/mh/data/AppPreferences.kt
+@@ -89,6 +89,17 @@ class AppPreferences(private val context: Context) {
+         get() = preferences.getString("agent_antigravity_account_email", "") ?: ""
+         set(value) { preferences.edit().putString("agent_antigravity_account_email", value).apply() }
+ 
++    /** Root URL for FreeLLMAPI / custom Gemini-compatible endpoint (no /v1beta suffix). */
++    var antigravityBaseUrl: String
++        get() = preferences.getString("agent_antigravity_base_url", null)
++            ?.takeIf(String::isNotBlank)
++            ?: com.jarves.mh.runtime.DEFAULT_FREELLMAPI_BASE_URL
++        set(value) {
++            preferences.edit()
++                .putString("agent_antigravity_base_url", com.jarves.mh.runtime.normalizeGeminiBaseUrl(value))
++                .apply()
++        }
++
+     /** versionCode whose "What's new" dialog the user has already seen. */
+     var whatsNewSeenVersionCode: Int
+         get() = preferences.getInt("whats_new_seen_code", 0)
+diff --git a/app/src/main/java/com/jarves/mh/runtime/AndroidAppInstaller.kt b/app/src/main/java/com/jarves/mh/runtime/AndroidAppInstaller.kt
+index 8c84b96..0a3b095 100644
+--- a/app/src/main/java/com/jarves/mh/runtime/AndroidAppInstaller.kt
++++ b/app/src/main/java/com/jarves/mh/runtime/AndroidAppInstaller.kt
+@@ -109,10 +109,10 @@ object AndroidAppInstaller {
+         return operationId
+     }
+ 
+-    const val ACTION_INSTALL_RESULT = "com.jarves.mh.action.APK_INSTALL_RESULT"
+-    const val EXTRA_APK_FINGERPRINT = "com.jarves.mh.extra.APK_FINGERPRINT"
+-    const val EXTRA_OPERATION_ID = "com.jarves.mh.extra.OPERATION_ID"
+-    const val EXTRA_LAUNCH_AFTER_INSTALL = "com.jarves.mh.extra.LAUNCH_AFTER_INSTALL"
++    const val ACTION_INSTALL_RESULT = "com.wizdac.antigravitypool.action.APK_INSTALL_RESULT"
++    const val EXTRA_APK_FINGERPRINT = "com.wizdac.antigravitypool.extra.APK_FINGERPRINT"
++    const val EXTRA_OPERATION_ID = "com.wizdac.antigravitypool.extra.OPERATION_ID"
++    const val EXTRA_LAUNCH_AFTER_INSTALL = "com.wizdac.antigravitypool.extra.LAUNCH_AFTER_INSTALL"
+ 
+     internal fun publish(event: AndroidInstallEvent) {
+         _events.tryEmit(event)
+diff --git a/app/src/main/java/com/jarves/mh/runtime/AntigravityRuntimeBridge.kt b/app/src/main/java/com/jarves/mh/runtime/AntigravityRuntimeBridge.kt
+index 9fd305e..4de986d 100644
+--- a/app/src/main/java/com/jarves/mh/runtime/AntigravityRuntimeBridge.kt
++++ b/app/src/main/java/com/jarves/mh/runtime/AntigravityRuntimeBridge.kt
+@@ -136,24 +136,82 @@ private fun antigravityToolDetail(step: JSONObject, rawName: String): String {
+         .orEmpty()
+ }
+ 
+-private fun redactToolDetail(value: String): String = value
++private fun redactSecrets(value: String): String = value
+     .replace(Regex("(?i)(api[_-]?key|token|secret|password)(\\s*[=:]\\s*)([^\\s'\"]+)"), "$1$2••••")
+     .replace(Regex("(?i)(authorization:\\s*bearer\\s+)[^\\s'\"]+"), "$1••••")
++    .replace(Regex("freellmapi-[A-Za-z0-9_-]+", RegexOption.IGNORE_CASE), "freellmapi-••••")
++
++private fun redactToolDetail(value: String): String = redactSecrets(value)
+     .replace(Regex("\\s+"), " ")
+     .trim()
+     .take(500)
+ 
+ private fun antigravityToolOutput(value: String): String {
+-    val redacted = value
+-        .replace(Regex("(?i)(api[_-]?key|token|secret|password)(\\s*[=:]\\s*)([^\\s'\"]+)"), "$1$2••••")
+-        .replace(Regex("(?i)(authorization:\\s*bearer\\s+)[^\\s'\"]+"), "$1••••")
++    val redacted = redactSecrets(value)
+         .replace("\r\n", "\n")
+         .replace('\r', '\n')
+         .trim()
+     return if (redacted.length <= 6_000) redacted else "…\n" + redacted.takeLast(6_000)
+ }
+ 
+-/** Official Antigravity CLI bridge. OAuth and credentials remain owned by agy. */
++/** Secure vault provider ID for the local FreeLLMAPI unified key. */
++const val FREELLMAPI_PROVIDER_ID = "freellmapi"
++
++/** Default local FreeLLMAPI API root URL (no /v1beta suffix). */
++const val DEFAULT_FREELLMAPI_BASE_URL = "http://127.0.0.1:3001"
++
++/** Fallback model IDs used when `agy models` output is unusable in API-key mode. */
++val ANTIGRAVITY_API_KEY_FALLBACK_MODELS = listOf(
++    "auto",
++    "gemini-3.1-pro-low",
++    "gemini-3.1-pro-high",
++    "gemini-3.8-flash-medium",
++    "gemini-3.8-flash-high",
++)
++
++/** Normalizes a Gemini-compatible endpoint root URL; agy appends /v1beta itself. */
++internal fun normalizeGeminiBaseUrl(raw: String): String {
++    val trimmed = raw.trim().trimEnd('/')
++    if (trimmed.isEmpty()) return DEFAULT_FREELLMAPI_BASE_URL
++    return trimmed
++        .replace(Regex("/v1beta$", RegexOption.IGNORE_CASE), "")
++        .trimEnd('/')
++        .ifEmpty { DEFAULT_FREELLMAPI_BASE_URL }
++}
++
++/** Builds the agy process environment map for Gemini API-key mode, or empty for OAuth mode. */
++internal fun antigravityApiKeyEnv(apiKey: String?, baseUrl: String): Map<String, String> {
++    val cleanedKey = apiKey?.trim()?.takeIf(String::isNotEmpty) ?: return emptyMap()
++    return mapOf(
++        "GEMINI_API_KEY" to cleanedKey,
++        "GOOGLE_GEMINI_BASE_URL" to normalizeGeminiBaseUrl(baseUrl),
++    )
++}
++
++/**
++ * Ensures guest `/root/.gemini/antigravity-cli/settings.json` matches the active mode
++ * without discarding unrelated keys. In API-key mode it sets `"modelProvider": "gemini"`;
++ * when returning to OAuth mode it removes `"modelProvider"` only if it is `"gemini"`.
++ */
++internal fun ensureAntigravitySettingsFile(rootfs: File, apiKeyMode: Boolean) {
++    val settingsFile = File(rootfs, "root/.gemini/antigravity-cli/settings.json")
++    val existing = if (settingsFile.isFile) {
++        runCatching { JSONObject(settingsFile.readText()) }.getOrNull() ?: JSONObject()
++    } else {
++        JSONObject()
++    }
++    if (apiKeyMode) {
++        if (existing.optString("modelProvider") == "gemini" && settingsFile.isFile) return
++        existing.put("modelProvider", "gemini")
++        settingsFile.parentFile?.mkdirs()
++        settingsFile.writeText(existing.toString(2) + "\n")
++    } else if (settingsFile.isFile && existing.optString("modelProvider") == "gemini") {
++        existing.remove("modelProvider")
++        settingsFile.writeText(existing.toString(2) + "\n")
++    }
++}
++
++/** Official Antigravity CLI bridge. Supports OAuth mode and FreeLLMAPI Gemini API-key mode. */
+ private const val HELLO_TIMEOUT_MILLIS = 90_000L
+ 
+ /**
+@@ -181,6 +239,8 @@ class AntigravityRuntimeBridge(
+     private val effort: () -> String,
+     private val conversationId: (String) -> String?,
+     private val saveConversationId: (String, String) -> Unit,
++    private val apiKey: () -> String? = { null },
++    private val baseUrl: () -> String = { DEFAULT_FREELLMAPI_BASE_URL },
+ ) : RuntimeBridge {
+     private val installer = RuntimeInstaller(context)
+     private val checkpoints = WorkspaceCheckpoints(context.filesDir, context)
+@@ -207,9 +267,13 @@ class AntigravityRuntimeBridge(
+             throw IllegalStateException("Antigravity CLI is not installed.")
+         }
+         val startedAtMillis = System.currentTimeMillis()
++        val configuredKey = apiKey()?.trim()?.takeIf(String::isNotEmpty)
++        val apiKeyMode = configuredKey != null
+         try {
+             withTimeout(timeoutMillis) {
+                 val installed = installer.installedRuntime()
++                ensureAntigravitySettingsFile(installed.rootfs, apiKeyMode)
++                val probeEnv = antigravityApiKeyEnv(configuredKey, baseUrl())
+                 val probeDir = File(context.cacheDir, "agy-hello").apply { mkdirs() }
+                 val command = buildList {
+                     add(RuntimeInstaller.AGY_GUEST_PATH)
+@@ -225,7 +289,7 @@ class AntigravityRuntimeBridge(
+                     installed.proot,
+                     installed.rootfs,
+                     probeDir,
+-                    emptyMap(),
++                    probeEnv,
+                     command,
+                     guestWorkspacePath = "/workspace/hello",
+                     emulateHardLinks = false,
+@@ -250,7 +314,7 @@ class AntigravityRuntimeBridge(
+                                     if (reply == null && !event.response.isNullOrBlank()) reply = event.response
+                                     return true
+                                 }
+-                                throw AntigravitySessionException(friendlyError(event.error ?: event.status))
++                                throw AntigravitySessionException(friendlyError(event.error ?: event.status, apiKeyMode))
+                             }
+                             else -> Unit
+                         }
+@@ -283,7 +347,7 @@ class AntigravityRuntimeBridge(
+                         }
+                     }
+                     pending.toString().trim().takeIf(String::isNotEmpty)?.let { if (!done) done = handleLine(it) }
+-                    check(done) { friendlyError(pending.toString().takeLast(500).ifBlank { "Antigravity exited without answering" }) }
++                    check(done) { friendlyError(pending.toString().takeLast(500).ifBlank { "Antigravity exited without answering" }, apiKeyMode) }
+                     stopAfterTerminalResult(process)
+                     reply?.trim().takeUnless { it.isNullOrEmpty() } ?: "ok"
+                 } finally {
+@@ -300,12 +364,12 @@ class AntigravityRuntimeBridge(
+             val message = if (diagnostic.isBlank()) {
+                 "Antigravity did not answer. Try again."
+             } else {
+-                antigravityFriendlyError(e.message.orEmpty(), diagnostic)
++                antigravityFriendlyError(e.message.orEmpty(), diagnostic, apiKeyMode)
+             }
+             throw AntigravitySessionException(message)
+         } catch (e: Throwable) {
+             throw AntigravitySessionException(
+-                antigravityFriendlyError(e.message.orEmpty(), recentAntigravityDiagnostic(startedAtMillis)),
++                antigravityFriendlyError(e.message.orEmpty(), recentAntigravityDiagnostic(startedAtMillis), apiKeyMode),
+             )
+         }
+     }
+@@ -335,6 +399,8 @@ class AntigravityRuntimeBridge(
+         }
+ 
+         var skillSession: AgentSkillSession? = null
++        val configuredKey = apiKey()?.trim()?.takeIf(String::isNotEmpty)
++        val apiKeyMode = configuredKey != null
+         runCatching {
+             RuntimeTaskController.stopAction = {
+                 userStopRequested = true
+@@ -343,6 +409,8 @@ class AntigravityRuntimeBridge(
+             startForegroundRuntime(projectSlug)
+             pushForegroundProgress(R.string.rt_bridge_starting, "Antigravity")
+             val installed = installer.installedRuntime()
++            ensureAntigravitySettingsFile(installed.rootfs, apiKeyMode)
++            val sessionEnv = antigravityApiKeyEnv(configuredKey, baseUrl())
+             val workspace = checkpoints.ensureWorkspace(projectId)
+             checkpoints.createCheckpoint(projectId, workspace)
+             val before = checkpoints.snapshot(workspace)
+@@ -355,7 +423,7 @@ class AntigravityRuntimeBridge(
+                 installed.proot,
+                 installed.rootfs,
+                 workspace,
+-                emptyMap(),
++                sessionEnv,
+                 command,
+                 guestWorkspacePath = guestWorkspace,
+                 extraBinds = skillSession?.binds.orEmpty(),
+@@ -414,7 +482,7 @@ class AntigravityRuntimeBridge(
+                         } else {
+                             val error = event.error ?: event.status
+                             if (isStaleAntigravityConversation(error)) saveConversationId(projectId, "")
+-                            throw AntigravitySessionException(friendlyError(error))
++                            throw AntigravitySessionException(friendlyError(error, apiKeyMode))
+                         }
+                     }
+                     null -> Unit
+@@ -467,7 +535,7 @@ class AntigravityRuntimeBridge(
+                 pending.toString().trim().takeIf(String::isNotEmpty)?.let { handleLine(it) }
+                 val exit = process.waitFor()
+                 check(exit == 0 && resultSeen) {
+-                    friendlyError(pending.toString().takeLast(1_000).ifBlank { "Antigravity exited with code $exit" })
++                    friendlyError(pending.toString().takeLast(1_000).ifBlank { "Antigravity exited with code $exit" }, apiKeyMode)
+                 }
+             }
+             val paths = checkpoints.changedFiles(workspace, before)
+@@ -487,7 +555,7 @@ class AntigravityRuntimeBridge(
+             val message = if (userStopRequested) {
+                 "Stopped by user"
+             } else {
+-                antigravityFriendlyError(it.message.orEmpty(), diagnostic)
++                antigravityFriendlyError(it.message.orEmpty(), diagnostic, apiKeyMode)
+             }
+             emitFailure(sessionId, message)
+             if (userStopRequested) cancelForegroundRuntime()
+@@ -634,7 +702,8 @@ class AntigravityRuntimeBridge(
+         }.onFailure { context.stopService(android.content.Intent(context, RuntimeExecutionService::class.java)) }
+     }
+ 
+-    private fun friendlyError(raw: String): String = antigravityFriendlyError(raw)
++    private fun friendlyError(raw: String, apiKeyMode: Boolean = false): String =
++        antigravityFriendlyError(raw, apiKeyMode = apiKeyMode)
+ 
+     private fun recentAntigravityDiagnostic(sinceMillis: Long): String = runCatching {
+         val logDir = File(
+@@ -653,10 +722,26 @@ class AntigravityRuntimeBridge(
+     }
+ }
+ 
+-internal fun antigravityFriendlyError(raw: String, diagnostic: String = ""): String {
+-    val rawValue = raw.replace(Regex("\\s+"), " ").trim()
+-    val diagnosticValue = diagnostic.replace(Regex("\\s+"), " ").trim()
++internal fun antigravityFriendlyError(
++    raw: String,
++    diagnostic: String = "",
++    apiKeyMode: Boolean = false,
++): String {
++    val rawValue = redactSecrets(raw).replace(Regex("\\s+"), " ").trim()
++    val diagnosticValue = redactSecrets(diagnostic).replace(Regex("\\s+"), " ").trim()
+     val combined = "$rawValue $diagnosticValue".trim()
++    if (apiKeyMode) {
++        // In FreeLLMAPI API-key mode, surface the real (redacted) error instead of
++        // mapping failures to Google OAuth sign-in or Google account quota prompts.
++        if (isStaleAntigravityConversation(combined)) {
++            return "The previous Antigravity conversation is no longer available. Send your message again to start a new one."
++        }
++        return when {
++            rawValue.isNotBlank() -> rawValue.take(500)
++            diagnosticValue.isNotBlank() -> diagnosticValue.takeLast(500)
++            else -> "Antigravity could not complete the task in API-key mode."
++        }
++    }
+     // A network failure explains a "not logged in" that agy reports when it cannot refresh the token.
+     if (ANTIGRAVITY_NETWORK_ERRORS.any { combined.contains(it, ignoreCase = true) }) {
+         return "Antigravity could not reach Google. Check your internet or DNS connection, then try again."
+diff --git a/app/src/main/java/com/jarves/mh/runtime/RuntimeExecutionService.kt b/app/src/main/java/com/jarves/mh/runtime/RuntimeExecutionService.kt
+index c87d6bd..6a72cf0 100644
+--- a/app/src/main/java/com/jarves/mh/runtime/RuntimeExecutionService.kt
++++ b/app/src/main/java/com/jarves/mh/runtime/RuntimeExecutionService.kt
+@@ -144,7 +144,7 @@ class RuntimeExecutionService : Service() {
+         acquireWifiLock()
+         if (wakeLock?.isHeld == true) return
+         wakeLock = getSystemService(PowerManager::class.java)
+-            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "com.jarves.mh:active-coding-task")
++            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "com.wizdac.antigravitypool:active-coding-task")
+             .apply { acquire(MAX_WAKE_LOCK_MS) }
+     }
+ 
+@@ -162,7 +162,7 @@ class RuntimeExecutionService : Service() {
+             } else {
+                 android.net.wifi.WifiManager.WIFI_MODE_FULL
+             }
+-            wifi?.createWifiLock(mode, "com.jarves.mh:active-coding-task")
++            wifi?.createWifiLock(mode, "com.wizdac.antigravitypool:active-coding-task")
+                 ?.apply { setReferenceCounted(false); acquire() }
+         }.getOrNull()
+     }
+@@ -182,12 +182,12 @@ class RuntimeExecutionService : Service() {
+     override fun onBind(intent: Intent?): IBinder? = null
+ 
+     companion object {
+-        const val ACTION_START = "com.jarves.mh.START_RUNTIME"
+-        const val ACTION_STOP = "com.jarves.mh.STOP_RUNTIME"
+-        const val ACTION_PROGRESS = "com.jarves.mh.PROGRESS_RUNTIME"
+-        const val ACTION_COMPLETE = "com.jarves.mh.COMPLETE_RUNTIME"
+-        const val ACTION_FAILED = "com.jarves.mh.FAIL_RUNTIME"
+-        const val ACTION_CANCELLED = "com.jarves.mh.CANCEL_RUNTIME"
++        const val ACTION_START = "com.wizdac.antigravitypool.START_RUNTIME"
++        const val ACTION_STOP = "com.wizdac.antigravitypool.STOP_RUNTIME"
++        const val ACTION_PROGRESS = "com.wizdac.antigravitypool.PROGRESS_RUNTIME"
++        const val ACTION_COMPLETE = "com.wizdac.antigravitypool.COMPLETE_RUNTIME"
++        const val ACTION_FAILED = "com.wizdac.antigravitypool.FAIL_RUNTIME"
++        const val ACTION_CANCELLED = "com.wizdac.antigravitypool.CANCEL_RUNTIME"
+         const val EXTRA_PROJECT_NAME = "project_name"
+         const val EXTRA_DETAIL = "detail"
+         const val EXTRA_TITLE = "title"
+diff --git a/app/src/main/java/com/jarves/mh/runtime/RuntimeSetupService.kt b/app/src/main/java/com/jarves/mh/runtime/RuntimeSetupService.kt
+index b3a4d7a..b09bd0a 100644
+--- a/app/src/main/java/com/jarves/mh/runtime/RuntimeSetupService.kt
++++ b/app/src/main/java/com/jarves/mh/runtime/RuntimeSetupService.kt
+@@ -356,7 +356,7 @@ class RuntimeSetupService : Service() {
+     private fun acquireWakeLock() {
+         if (wakeLock?.isHeld == true) return
+         wakeLock = getSystemService(PowerManager::class.java)
+-            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "com.jarves.mh:runtime-setup")
++            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "com.wizdac.antigravitypool:runtime-setup")
+             .apply { acquire(MAX_WAKE_LOCK_MS) }
+     }
+ 
+@@ -374,8 +374,8 @@ class RuntimeSetupService : Service() {
+     override fun onBind(intent: Intent?): IBinder? = null
+ 
+     companion object {
+-        const val ACTION_START = "com.jarves.mh.START_SETUP"
+-        const val ACTION_STOP = "com.jarves.mh.STOP_SETUP"
++        const val ACTION_START = "com.wizdac.antigravitypool.START_SETUP"
++        const val ACTION_STOP = "com.wizdac.antigravitypool.STOP_SETUP"
+         const val EXTRA_STACKS = "selected_stacks"
+         const val EXTRA_AGENT = "selected_agent"
+         private const val CHANNEL_ID = "runtime-setup"
+diff --git a/app/src/main/java/com/jarves/mh/ui/AgentScreen.kt b/app/src/main/java/com/jarves/mh/ui/AgentScreen.kt
+index 41d2161..75ba539 100644
+--- a/app/src/main/java/com/jarves/mh/ui/AgentScreen.kt
++++ b/app/src/main/java/com/jarves/mh/ui/AgentScreen.kt
+@@ -225,6 +225,8 @@ fun AgentScreen(
+     onRefreshAntigravityModels: () -> Unit = {},
+     onSetAntigravityModel: (String) -> Unit = {},
+     onSetAntigravityEffort: (String) -> Unit = {},
++    onSaveAntigravityApiKey: (String, String) -> Unit = { _, _ -> },
++    onClearAntigravityApiKey: () -> Unit = {},
+     onOpenMcpServers: () -> Unit = {},
+ ) {
+     val scope = rememberCoroutineScope()
+@@ -285,8 +287,9 @@ fun AgentScreen(
+         }
+     }
+ 
+-    val antigravityModelList = remember(state.antigravityModels) {
++    val antigravityModelList = remember(state.antigravityModels, state.antigravityApiKeyConfigured) {
+         if (state.antigravityModels.isNotEmpty()) state.antigravityModels
++        else if (state.antigravityApiKeyConfigured) com.jarves.mh.runtime.ANTIGRAVITY_API_KEY_FALLBACK_MODELS
+         else listOf(
+             "gemini-3.8-flash-high",
+             "gemini-3.8-flash-medium",
+@@ -374,7 +377,7 @@ fun AgentScreen(
+     val (dot, label, pillBg) = if (isAntigravity) {
+         when {
+             antigravityTesting -> Triple(PocketOrange, stringResource(R.string.agent_status_testing), PocketOrange.copy(alpha = 0.13f))
+-            state.antigravityAuth.status != AntigravityAuthStatus.SIGNED_IN || antigravityHelloFailed ->
++            !(state.antigravityApiKeyConfigured || state.antigravityAuth.status == AntigravityAuthStatus.SIGNED_IN) || antigravityHelloFailed ->
+                 Triple(MaterialTheme.colorScheme.error, stringResource(R.string.agent_status_attention), MaterialTheme.colorScheme.error.copy(alpha = 0.12f))
+             else -> Triple(Color(0xFF58C9A3), stringResource(R.string.agent_status_online), Color(0xFF58C9A3).copy(alpha = 0.13f))
+         }
+@@ -1036,6 +1039,8 @@ fun AgentScreen(
+                         onRefreshModels = onRefreshAntigravityModels,
+                         onOpenModelSheet = { showAntigravityModelSheet = true },
+                         onSetEffort = onSetAntigravityEffort,
++                        onSaveApiKey = onSaveAntigravityApiKey,
++                        onClearApiKey = onClearAntigravityApiKey,
+                         onTest = onPing,
+                     )
+                 } else {
+@@ -1253,10 +1258,16 @@ private fun AgentAntigravityCard(
+     onRefreshModels: () -> Unit,
+     onOpenModelSheet: () -> Unit,
+     onSetEffort: (String) -> Unit,
++    onSaveApiKey: (String, String) -> Unit,
++    onClearApiKey: () -> Unit,
+     onTest: () -> Unit,
+ ) {
+     val clipboard = LocalClipboardManager.current
+     val auth = state.antigravityAuth
++    val apiKeyMode = state.antigravityApiKeyConfigured
++    val isReady = apiKeyMode || auth.status == AntigravityAuthStatus.SIGNED_IN
++    var apiKeyInput by rememberSaveable { mutableStateOf("") }
++    var baseUrlInput by rememberSaveable(state.antigravityBaseUrl) { mutableStateOf(state.antigravityBaseUrl) }
+ 
+     Surface(
+         color = MaterialTheme.colorScheme.surface,
+@@ -1268,95 +1279,156 @@ private fun AgentAntigravityCard(
+             Modifier.padding(16.dp),
+             verticalArrangement = Arrangement.spacedBy(14.dp),
+         ) {
+-            Text(stringResource(R.string.st_google_account), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+-            // Google Account Row
++            // Minimal FreeLLMAPI (Gemini API-key mode) configuration
++            Text("FreeLLMAPI (API-key mode)", fontSize = 18.sp, fontWeight = FontWeight.Bold)
++            Text(
++                if (apiKeyMode) {
++                    "API-key mode active (${state.antigravityBaseUrl}) — no Google sign-in required"
++                } else {
++                    "Paste your local FreeLLMAPI unified key to run Antigravity without Google sign-in."
++                },
++                fontSize = 12.sp,
++                color = if (apiKeyMode) Color(0xFF2E9D72) else MaterialTheme.colorScheme.onSurfaceVariant,
++            )
++            OutlinedTextField(
++                value = apiKeyInput,
++                onValueChange = { apiKeyInput = it },
++                label = { Text(if (apiKeyMode) "Replace FreeLLMAPI key (stored encrypted)" else "FreeLLMAPI unified key") },
++                placeholder = { Text("freellmapi-…") },
++                singleLine = true,
++                visualTransformation = PasswordVisualTransformation(),
++                modifier = Modifier.fillMaxWidth(),
++                shape = RoundedCornerShape(12.dp),
++            )
++            OutlinedTextField(
++                value = baseUrlInput,
++                onValueChange = { baseUrlInput = it },
++                label = { Text("FreeLLMAPI base URL (no /v1beta)") },
++                placeholder = { Text(com.jarves.mh.runtime.DEFAULT_FREELLMAPI_BASE_URL) },
++                singleLine = true,
++                modifier = Modifier.fillMaxWidth(),
++                shape = RoundedCornerShape(12.dp),
++            )
+             Row(
+                 modifier = Modifier.fillMaxWidth(),
+-                verticalAlignment = Alignment.CenterVertically,
++                horizontalArrangement = Arrangement.spacedBy(8.dp),
+             ) {
+-                Box(
+-                    modifier = Modifier
+-                        .size(34.dp)
+-                        .background(Color(0xFF34A853).copy(alpha = 0.14f), RoundedCornerShape(10.dp))
+-                        .border(1.dp, Color(0xFF34A853).copy(alpha = 0.3f), RoundedCornerShape(10.dp)),
+-                    contentAlignment = Alignment.Center,
++                Button(
++                    onClick = {
++                        onSaveApiKey(apiKeyInput, baseUrlInput)
++                        apiKeyInput = ""
++                    },
++                    enabled = apiKeyInput.isNotBlank() || baseUrlInput.isNotBlank(),
++                    modifier = Modifier.weight(1f),
++                    shape = RoundedCornerShape(12.dp),
+                 ) {
+-                    Text("G", color = Color(0xFF34A853), fontWeight = FontWeight.Bold, fontSize = 15.sp)
+-                }
+-                Spacer(Modifier.width(10.dp))
+-                Column(Modifier.weight(1f)) {
+-                    val email = auth.accountEmail
+-                    Text(
+-                        email ?: if (auth.status == AntigravityAuthStatus.SIGNED_IN) stringResource(R.string.st_connected) else stringResource(R.string.st_not_signed_in),
+-                        fontWeight = FontWeight.SemiBold,
+-                        fontSize = 13.sp,
+-                        color = MaterialTheme.colorScheme.onSurface,
+-                        maxLines = 1,
+-                        overflow = TextOverflow.Ellipsis,
+-                    )
+-                    Text(
+-                        if (auth.status == AntigravityAuthStatus.SIGNED_IN) stringResource(R.string.st_connected_with_google) else stringResource(R.string.st_required_for_antigravity),
+-                        fontSize = 11.sp,
+-                        color = if (auth.status == AntigravityAuthStatus.SIGNED_IN) Color(0xFF2E9D72) else MaterialTheme.colorScheme.onSurfaceVariant,
+-                    )
++                    Text(if (apiKeyMode && apiKeyInput.isBlank()) "Save URL" else "Save key")
+                 }
+-                if (auth.status == AntigravityAuthStatus.SIGNED_IN) {
+-                    Text(
+-                        stringResource(R.string.st_disconnect),
+-                        fontSize = 11.sp,
+-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+-                        modifier = Modifier
+-                            .clickable { onLogout() }
+-                            .padding(horizontal = 6.dp, vertical = 4.dp),
+-                    )
++                if (apiKeyMode) {
++                    OutlinedButton(
++                        onClick = {
++                            apiKeyInput = ""
++                            onClearApiKey()
++                        },
++                        shape = RoundedCornerShape(12.dp),
++                    ) {
++                        Text("Clear key")
++                    }
+                 }
+             }
+ 
+-            // Authentication actions if not signed in
+-            when (auth.status) {
+-                AntigravityAuthStatus.STARTING, AntigravityAuthStatus.COMPLETING -> {
+-                    LinearProgressIndicator(Modifier.fillMaxWidth())
++            if (!apiKeyMode) {
++                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
++                Text(stringResource(R.string.st_google_account), fontSize = 20.sp, fontWeight = FontWeight.Bold)
++                // Google Account Row
++                Row(
++                    modifier = Modifier.fillMaxWidth(),
++                    verticalAlignment = Alignment.CenterVertically,
++                ) {
++                    Box(
++                        modifier = Modifier
++                            .size(34.dp)
++                            .background(Color(0xFF34A853).copy(alpha = 0.14f), RoundedCornerShape(10.dp))
++                            .border(1.dp, Color(0xFF34A853).copy(alpha = 0.3f), RoundedCornerShape(10.dp)),
++                        contentAlignment = Alignment.Center,
++                    ) {
++                        Text("G", color = Color(0xFF34A853), fontWeight = FontWeight.Bold, fontSize = 15.sp)
++                    }
++                    Spacer(Modifier.width(10.dp))
++                    Column(Modifier.weight(1f)) {
++                        val email = auth.accountEmail
++                        Text(
++                            email ?: if (auth.status == AntigravityAuthStatus.SIGNED_IN) stringResource(R.string.st_connected) else stringResource(R.string.st_not_signed_in),
++                            fontWeight = FontWeight.SemiBold,
++                            fontSize = 13.sp,
++                            color = MaterialTheme.colorScheme.onSurface,
++                            maxLines = 1,
++                            overflow = TextOverflow.Ellipsis,
++                        )
++                        Text(
++                            if (auth.status == AntigravityAuthStatus.SIGNED_IN) stringResource(R.string.st_connected_with_google) else stringResource(R.string.st_required_for_antigravity),
++                            fontSize = 11.sp,
++                            color = if (auth.status == AntigravityAuthStatus.SIGNED_IN) Color(0xFF2E9D72) else MaterialTheme.colorScheme.onSurfaceVariant,
++                        )
++                    }
++                    if (auth.status == AntigravityAuthStatus.SIGNED_IN) {
++                        Text(
++                            stringResource(R.string.st_disconnect),
++                            fontSize = 11.sp,
++                            color = MaterialTheme.colorScheme.onSurfaceVariant,
++                            modifier = Modifier
++                                .clickable { onLogout() }
++                                .padding(horizontal = 6.dp, vertical = 4.dp),
++                        )
++                    }
+                 }
+-                AntigravityAuthStatus.AWAITING_CODE -> {
+-                    auth.authorizationUrl?.let { url ->
+-                        OutlinedButton(
+-                            onClick = { clipboard.setText(AnnotatedString(url)) },
++
++                // Authentication actions if not signed in
++                when (auth.status) {
++                    AntigravityAuthStatus.STARTING, AntigravityAuthStatus.COMPLETING -> {
++                        LinearProgressIndicator(Modifier.fillMaxWidth())
++                    }
++                    AntigravityAuthStatus.AWAITING_CODE -> {
++                        auth.authorizationUrl?.let { url ->
++                            OutlinedButton(
++                                onClick = { clipboard.setText(AnnotatedString(url)) },
++                                modifier = Modifier.fillMaxWidth(),
++                                shape = RoundedCornerShape(12.dp),
++                            ) {
++                                Text(stringResource(R.string.st_copy_google_signin_url))
++                            }
++                        }
++                        OutlinedTextField(
++                            value = code,
++                            onValueChange = onCode,
++                            label = { Text(stringResource(R.string.st_one_time_auth_code)) },
++                            singleLine = true,
++                            modifier = Modifier.fillMaxWidth(),
++                            shape = RoundedCornerShape(12.dp),
++                        )
++                        Button(
++                            onClick = onSubmitCode,
++                            enabled = code.isNotBlank(),
+                             modifier = Modifier.fillMaxWidth(),
+                             shape = RoundedCornerShape(12.dp),
+                         ) {
+-                            Text(stringResource(R.string.st_copy_google_signin_url))
++                            Text(stringResource(R.string.st_complete_signin))
+                         }
+                     }
+-                    OutlinedTextField(
+-                        value = code,
+-                        onValueChange = onCode,
+-                        label = { Text(stringResource(R.string.st_one_time_auth_code)) },
+-                        singleLine = true,
+-                        modifier = Modifier.fillMaxWidth(),
+-                        shape = RoundedCornerShape(12.dp),
+-                    )
+-                    Button(
+-                        onClick = onSubmitCode,
+-                        enabled = code.isNotBlank(),
+-                        modifier = Modifier.fillMaxWidth(),
+-                        shape = RoundedCornerShape(12.dp),
+-                    ) {
+-                        Text(stringResource(R.string.st_complete_signin))
+-                    }
+-                }
+-                AntigravityAuthStatus.SIGNED_OUT, AntigravityAuthStatus.ERROR -> {
+-                    Button(
+-                        onClick = onStartLogin,
+-                        modifier = Modifier.fillMaxWidth(),
+-                        shape = RoundedCornerShape(12.dp),
+-                    ) {
+-                        Text(if (auth.status == AntigravityAuthStatus.ERROR) stringResource(R.string.st_reconnect_google) else stringResource(R.string.agent_google_signin))
++                    AntigravityAuthStatus.SIGNED_OUT, AntigravityAuthStatus.ERROR -> {
++                        Button(
++                            onClick = onStartLogin,
++                            modifier = Modifier.fillMaxWidth(),
++                            shape = RoundedCornerShape(12.dp),
++                        ) {
++                            Text(if (auth.status == AntigravityAuthStatus.ERROR) stringResource(R.string.st_reconnect_google) else stringResource(R.string.agent_google_signin))
++                        }
+                     }
++                    AntigravityAuthStatus.SIGNED_IN -> {}
+                 }
+-                AntigravityAuthStatus.SIGNED_IN -> {}
+             }
+ 
+-            if (auth.status == AntigravityAuthStatus.SIGNED_IN) {
++            if (isReady) {
+                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+ 
+                 // Active Intelligence Model Tile
+@@ -1526,7 +1598,7 @@ private fun AgentAntigravityCard(
+                 }
+             }
+ 
+-            if (auth.status == AntigravityAuthStatus.SIGNED_IN) {
++            if (isReady) {
+                 OutlinedButton(
+                     onClick = onTest,
+                     enabled = state.apiPingStatus != ApiPingStatus.PINGING,
+diff --git a/app/src/main/java/com/jarves/mh/ui/MainViewModel.kt b/app/src/main/java/com/jarves/mh/ui/MainViewModel.kt
+index fe4ecf6..56beec1 100644
+--- a/app/src/main/java/com/jarves/mh/ui/MainViewModel.kt
++++ b/app/src/main/java/com/jarves/mh/ui/MainViewModel.kt
+@@ -54,10 +54,16 @@ import com.jarves.mh.runtime.ClaudeRuntimeBridge
+ import com.jarves.mh.runtime.DshRuntimeBridge
+ import com.jarves.mh.runtime.AgentRegistry
+ import com.jarves.mh.runtime.AgentUpdateInfo
++import com.jarves.mh.runtime.ANTIGRAVITY_API_KEY_FALLBACK_MODELS
+ import com.jarves.mh.runtime.AntigravityAuthController
+ import com.jarves.mh.runtime.AntigravityAuthState
+ import com.jarves.mh.runtime.AntigravityAuthStatus
+ import com.jarves.mh.runtime.AntigravityRuntimeBridge
++import com.jarves.mh.runtime.DEFAULT_FREELLMAPI_BASE_URL
++import com.jarves.mh.runtime.FREELLMAPI_PROVIDER_ID
++import com.jarves.mh.runtime.antigravityApiKeyEnv
++import com.jarves.mh.runtime.ensureAntigravitySettingsFile
++import com.jarves.mh.runtime.normalizeGeminiBaseUrl
+ import com.jarves.mh.runtime.NativeSpawnProcess
+ import com.jarves.mh.runtime.WorkspaceGit
+ import com.jarves.mh.runtime.WorkspaceGitDiff
+@@ -394,6 +400,8 @@ data class AppUiState(
+     val agentUpdateTotalBytes: Long? = null,
+     val agentUpdateBytesPerSecond: Long? = null,
+     val antigravityAuth: AntigravityAuthState = AntigravityAuthState(),
++    val antigravityApiKeyConfigured: Boolean = false,
++    val antigravityBaseUrl: String = DEFAULT_FREELLMAPI_BASE_URL,
+     val antigravityModel: String = "",
+     val antigravityEffort: String = "high",
+     val antigravityModels: List<String> = emptyList(),
+@@ -448,6 +456,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+         saveConversationId = { projectId, id ->
+             _state.value.activeChatId?.let { preferences.saveAgentConversation(AgentKind.ANTIGRAVITY, projectId, it, id) }
+         },
++        apiKey = { vault.get(FREELLMAPI_PROVIDER_ID) },
++        baseUrl = { preferences.antigravityBaseUrl },
+     )
+     private val agentRegistry = AgentRegistry.builtIns(claudeRuntime, dshRuntime, antigravityRuntime)
+     private fun activeRuntime(): com.jarves.mh.runtime.RuntimeBridge = agentRegistry.require(_state.value.agentKind).runtime
+@@ -496,12 +506,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+         preferences.antigravitySignedIn,
+         preferences.antigravityAccountEmail,
+     ) { signedIn, email ->
+-        if (!signedIn || preferences.antigravityAccountEmail != email.orEmpty()) {
++        if ((!signedIn && !vault.contains(FREELLMAPI_PROVIDER_ID)) ||
++            (signedIn && preferences.antigravityAccountEmail != email.orEmpty())
++        ) {
+             preferences.clearAntigravityModelCache()
+         }
+         preferences.antigravitySignedIn = signedIn
+         preferences.antigravityAccountEmail = email.orEmpty()
+-        if (!signedIn) preferences.clearAgentConversations(AgentKind.ANTIGRAVITY)
++        if (!signedIn && !vault.contains(FREELLMAPI_PROVIDER_ID)) {
++            preferences.clearAgentConversations(AgentKind.ANTIGRAVITY)
++        }
+     }
+     private val _state = MutableStateFlow(
+         AppUiState(
+@@ -519,6 +533,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+                 message = preferences.antigravityAccountEmail.takeIf(String::isNotBlank)?.let { str(R.string.vm_connected_as, it) },
+                 accountEmail = preferences.antigravityAccountEmail.takeIf(String::isNotBlank),
+             ),
++            antigravityApiKeyConfigured = vault.contains(FREELLMAPI_PROVIDER_ID),
++            antigravityBaseUrl = preferences.antigravityBaseUrl,
+             antigravityModel = preferences.antigravityModel,
+             antigravityModels = preferences.antigravityModels,
+             antigravityEffort = preferences.antigravityEffort,
+@@ -618,11 +634,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+             antigravityAuthController.state.collect { auth ->
+                 val previous = _state.value.antigravityAuth
+                 val signedIn = auth.status == AntigravityAuthStatus.SIGNED_IN
++                val apiKeyActive = _state.value.antigravityApiKeyConfigured
+                 val accountChanged = previous.accountEmail != auth.accountEmail
+-                if (!signedIn || accountChanged) antigravityModelRefresh?.cancel()
++                if (!apiKeyActive && (!signedIn || accountChanged)) antigravityModelRefresh?.cancel()
+                 _state.update { current ->
+                     val updated = current.copy(antigravityAuth = auth)
+-                    if (signedIn && !accountChanged && previous.status == AntigravityAuthStatus.SIGNED_IN) {
++                    if (current.antigravityApiKeyConfigured || (signedIn && !accountChanged && previous.status == AntigravityAuthStatus.SIGNED_IN)) {
+                         updated
+                     } else {
+                         updated.copy(
+@@ -632,7 +649,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+                         )
+                     }
+                 }
+-                if (signedIn && (accountChanged || previous.status != AntigravityAuthStatus.SIGNED_IN)) {
++                if (!apiKeyActive && signedIn && (accountChanged || previous.status != AntigravityAuthStatus.SIGNED_IN)) {
+                     refreshAntigravityModels(quiet = true)
+                 }
+                 auth.authorizationUrl?.takeIf { it != lastOpenedAntigravityAuthUrl }?.let { url ->
+@@ -647,7 +664,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+                 }
+             }
+         }
+-        if (!preferences.antigravitySignedIn && antigravityAuthController.hasOfficialCredential() &&
++        if (!preferences.antigravitySignedIn && !vault.contains(FREELLMAPI_PROVIDER_ID) &&
++            antigravityAuthController.hasOfficialCredential() &&
+             installer.requiredAntigravityUpdate() == null
+         ) {
+             viewModelScope.launch { antigravityAuthController.beginLogin() }
+@@ -2501,14 +2519,66 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+         autoPingApi()
+     }
+ 
++    private fun isAntigravityReady(): Boolean =
++        _state.value.antigravityApiKeyConfigured || _state.value.antigravityAuth.status == AntigravityAuthStatus.SIGNED_IN
++
+     fun finishAntigravityOnboarding() {
+-        check(_state.value.antigravityAuth.status == AntigravityAuthStatus.SIGNED_IN) {
++        check(isAntigravityReady()) {
+             str(R.string.vm_antigravity_sign_in_first)
+         }
+         preferences.onboardingComplete = true
+         _state.update { it.copy(onboardingComplete = true, startupStage = StartupStage.READY) }
+     }
+ 
++    fun saveAntigravityApiKeyConfig(apiKeyInput: String, baseUrlInput: String) {
++        val normalizedUrl = normalizeGeminiBaseUrl(baseUrlInput)
++        val trimmedKey = apiKeyInput.trim()
++        preferences.antigravityBaseUrl = normalizedUrl
++        if (trimmedKey.isNotEmpty()) {
++            vault.put(FREELLMAPI_PROVIDER_ID, trimmedKey)
++        }
++        val configured = vault.contains(FREELLMAPI_PROVIDER_ID)
++        val toast = when {
++            configured && trimmedKey.isNotEmpty() -> "FreeLLMAPI API-key mode saved"
++            configured -> "FreeLLMAPI base URL saved"
++            else -> "Paste a FreeLLMAPI key to enable API-key mode"
++        }
++        _state.update {
++            it.copy(
++                antigravityApiKeyConfigured = configured,
++                antigravityBaseUrl = normalizedUrl,
++                apiPingStatus = ApiPingStatus.IDLE,
++                apiPingMessage = null,
++                toastMessage = toast,
++            )
++        }
++        if (configured && installer.isAgentInstalled(AgentKind.ANTIGRAVITY)) {
++            viewModelScope.launch(Dispatchers.IO) {
++                runCatching { ensureAntigravitySettingsFile(installer.installedRuntime().rootfs, apiKeyMode = true) }
++                refreshAntigravityModels(quiet = true)
++            }
++        }
++    }
++
++    fun clearAntigravityApiKey() {
++        vault.remove(FREELLMAPI_PROVIDER_ID)
++        _state.update {
++            it.copy(
++                antigravityApiKeyConfigured = false,
++                apiPingStatus = ApiPingStatus.IDLE,
++                apiPingMessage = null,
++                toastMessage = "FreeLLMAPI key removed",
++            )
++        }
++        viewModelScope.launch(Dispatchers.IO) {
++            runCatching {
++                if (installer.isInstalled()) {
++                    ensureAntigravitySettingsFile(installer.installedRuntime().rootfs, apiKeyMode = false)
++                }
++            }
++        }
++    }
++
+     /** Finishes first run without a provider so it can be configured later from Settings. */
+     fun skipOnboarding() {
+         preferences.onboardingComplete = true
+@@ -2791,19 +2861,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+ 
+     fun refreshAntigravityModels(quiet: Boolean = false) {
+         val auth = _state.value.antigravityAuth
+-        if (auth.status != AntigravityAuthStatus.SIGNED_IN || _state.value.antigravityModelsLoading ||
++        val configuredKey = vault.get(FREELLMAPI_PROVIDER_ID)?.trim()?.takeIf(String::isNotEmpty)
++        val apiKeyMode = configuredKey != null
++        val ready = apiKeyMode || auth.status == AntigravityAuthStatus.SIGNED_IN
++        if (!ready || _state.value.antigravityModelsLoading ||
+             _state.value.agentUpdating == AgentKind.ANTIGRAVITY || !installer.isAgentInstalled(AgentKind.ANTIGRAVITY)
+         ) return
+         _state.update { it.copy(antigravityModelsLoading = true) }
+         antigravityModelRefresh = viewModelScope.launch(Dispatchers.IO) {
++            var usedFallback = false
+             val result = runCatching {
+                 val runtime = installer.installedRuntime()
++                ensureAntigravitySettingsFile(runtime.rootfs, apiKeyMode)
+                 val workspace = File(getApplication<Application>().filesDir, "workspaces/antigravity-models").apply { mkdirs() }
+                 val process = installer.process(
+                     runtime.proot,
+                     runtime.rootfs,
+                     workspace,
+-                    emptyMap(),
++                    antigravityApiKeyEnv(configuredKey, preferences.antigravityBaseUrl),
+                     listOf(com.jarves.mh.runtime.RuntimeInstaller.AGY_GUEST_PATH, "models"),
+                     guestWorkspacePath = "/workspace/antigravity-models",
+                     emulateHardLinks = false,
+@@ -2819,20 +2894,45 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+                 }
+                 val exitCode = process.waitFor()
+                 val output = (process as? NativeSpawnProcess)?.outputFile?.readTailText(MAX_PROCESS_OUTPUT_BYTES).orEmpty()
+-                if (com.jarves.mh.runtime.antigravitySignInCheck(output, exitCode) ==
+-                    com.jarves.mh.runtime.AntigravitySignInCheck.SIGNED_OUT
+-                ) {
+-                    error(str(R.string.vm_antigravity_reconnect))
++                if (apiKeyMode) {
++                    val parsed = if (exitCode == 0) {
++                        parseAntigravityApiKeyModelList(output.lineSequence().map { sanitizeTerminalOutput(it) })
++                    } else {
++                        emptyList()
++                    }
++                    if (parsed.isNotEmpty()) {
++                        parsed
++                    } else {
++                        usedFallback = true
++                        ANTIGRAVITY_API_KEY_FALLBACK_MODELS
++                    }
++                } else {
++                    if (com.jarves.mh.runtime.antigravitySignInCheck(output, exitCode) ==
++                        com.jarves.mh.runtime.AntigravitySignInCheck.SIGNED_OUT
++                    ) {
++                        error(str(R.string.vm_antigravity_reconnect))
++                    }
++                    check(exitCode == 0) { str(R.string.vm_antigravity_list_models_failed) }
++                    parseAntigravityModelList(output.lineSequence().map { sanitizeTerminalOutput(it) })
++                        .also { check(it.isNotEmpty()) { str(R.string.vm_antigravity_no_models) } }
++                }
++            }.let { attempt ->
++                if (apiKeyMode && attempt.isFailure) {
++                    usedFallback = true
++                    Result.success(ANTIGRAVITY_API_KEY_FALLBACK_MODELS)
++                } else {
++                    attempt
+                 }
+-                check(exitCode == 0) { str(R.string.vm_antigravity_list_models_failed) }
+-                parseAntigravityModelList(output.lineSequence().map { sanitizeTerminalOutput(it) })
+-                    .also { check(it.isNotEmpty()) { str(R.string.vm_antigravity_no_models) } }
+             }
+             withContext(Dispatchers.Main) {
+                 val currentAuth = _state.value.antigravityAuth
+-                if (!preferences.antigravitySignedIn || currentAuth.status != AntigravityAuthStatus.SIGNED_IN ||
+-                    currentAuth.accountEmail != auth.accountEmail
+-                ) return@withContext
++                val stillReady = if (apiKeyMode) {
++                    _state.value.antigravityApiKeyConfigured
++                } else {
++                    preferences.antigravitySignedIn && currentAuth.status == AntigravityAuthStatus.SIGNED_IN &&
++                        currentAuth.accountEmail == auth.accountEmail
++                }
++                if (!stillReady) return@withContext
+                 _state.update { current ->
+                     result.fold(
+                         onSuccess = { models ->
+@@ -2853,6 +2953,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+                                 antigravityModels = models,
+                                 antigravityModel = selected,
+                                 antigravityEffort = selectedEffort,
++                                toastMessage = if (usedFallback && !quiet) {
++                                    "Using fallback FreeLLMAPI model list (agy models returned no usable IDs)"
++                                } else {
++                                    current.toastMessage
++                                },
+                             )
+                         },
+                         onFailure = { error -> current.copy(
+@@ -2870,7 +2975,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+ 
+     /** Refreshes the account's Antigravity models at most once a day in the background. */
+     private fun refreshAntigravityModelsIfStale() {
+-        if (!preferences.antigravitySignedIn) return
++        if (!preferences.antigravitySignedIn && !vault.contains(FREELLMAPI_PROVIDER_ID)) return
+         val age = System.currentTimeMillis() - preferences.antigravityModelsRefreshedMillis
+         if (preferences.antigravityModels.isEmpty() || age > ANTIGRAVITY_MODELS_MAX_AGE_MS) {
+             refreshAntigravityModels(quiet = true)
+@@ -3113,7 +3218,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+     fun testAntigravityConnection() {
+         if (_state.value.agentKind != AgentKind.ANTIGRAVITY || _state.value.agentUpdating == AgentKind.ANTIGRAVITY) return
+         if (_state.value.apiPingStatus == ApiPingStatus.PINGING) return
+-        if (_state.value.antigravityAuth.status != AntigravityAuthStatus.SIGNED_IN) {
++        if (!isAntigravityReady()) {
+             _state.update {
+                 it.copy(
+                     apiPingStatus = ApiPingStatus.FAILED,
+@@ -3142,6 +3247,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+ 
+     private fun helloFailureMessage(raw: String): String {
+         val value = raw.replace(Regex("\\s+"), " ").trim()
++        if (_state.value.antigravityApiKeyConfigured) {
++            return value.take(200).ifBlank { str(R.string.vm_antigravity_no_answer) }
++        }
+         return when {
+             value.contains("not installed", true) -> str(R.string.vm_antigravity_cli_missing)
+             value.contains("sign-in", true) || value.contains("not signed in", true) ||
+@@ -4937,8 +5045,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+             _state.update { it.copy(toastMessage = it.agentUpdateMessage) }
+             return
+         }
+-        if (_state.value.agentKind == AgentKind.ANTIGRAVITY &&
+-            _state.value.antigravityAuth.status != AntigravityAuthStatus.SIGNED_IN) {
++        if (_state.value.agentKind == AgentKind.ANTIGRAVITY && !isAntigravityReady()) {
+             _state.update { it.copy(toastMessage = str(R.string.vm_antigravity_signin_before_task)) }
+             return
+         }
+@@ -5247,6 +5354,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+                 _state.value.isRunning &&
+                 (_state.value.activeSessionId == null || _state.value.activeSessionId == event.sessionId)
+         if (event is RuntimeEvent.SessionFailed && _state.value.agentKind == AgentKind.ANTIGRAVITY &&
++            !_state.value.antigravityApiKeyConfigured &&
+             event.reason == com.jarves.mh.runtime.ANTIGRAVITY_SIGN_IN_MESSAGE) {
+             // Only a confirmed sign-in failure clears the saved account; quota or model
+             // errors that merely mention authentication no longer sign the user out (#95).
+@@ -5676,7 +5784,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+         private const val MEMORY_PRESSURE_TERMINAL_LINES = 20
+         private const val MEMORY_PRESSURE_LOGCAT_LINES = 500
+         private const val MEMORY_PRESSURE_TEXT_CHARS = 64 * 1024
+-        const val LOGCAT_GRANT_COMMAND = "adb shell pm grant com.jarves.mh android.permission.READ_LOGS"
++        const val LOGCAT_GRANT_COMMAND = "adb shell pm grant ${BuildConfig.APPLICATION_ID} android.permission.READ_LOGS"
+         private const val MAX_ATTACHMENTS_PER_MESSAGE = 5
+         private const val MAX_PROCESS_OUTPUT_BYTES = 512 * 1024
+         private const val ANTIGRAVITY_MODELS_TIMEOUT_MS = 90_000L
+@@ -5711,6 +5819,23 @@ internal fun parseAntigravityModelList(lines: Sequence<String>): List<String> {
+     }.distinct().toList()
+ }
+ 
++/** Accepts FreeLLMAPI model IDs (including `auto` and slash/colon-qualified IDs) from `agy models`. */
++internal fun parseAntigravityApiKeyModelList(lines: Sequence<String>): List<String> {
++    val id = Regex("[A-Za-z0-9][A-Za-z0-9._:/-]*[A-Za-z0-9]")
++    val inParentheses = Regex("\\(([A-Za-z0-9][A-Za-z0-9._:/-]*[A-Za-z0-9])\\)")
++    val skipWords = setOf("fetching", "available", "warning", "usage", "models")
++    return lines.mapNotNull { raw ->
++        val line = raw.trim().trimStart('*', '-', '•', '>', '·', ' ', '\t').trim()
++        if (line.isEmpty() || line.endsWith(":") || line.startsWith("error", ignoreCase = true)) return@mapNotNull null
++        val firstLower = line.split(Regex("\\s+"), limit = 2).first().lowercase()
++        if (firstLower in skipWords) return@mapNotNull null
++        inParentheses.find(line)?.groupValues?.get(1)
++            ?: line.split(Regex("\\s+"), limit = 2).first().takeIf { token ->
++                token.equals("auto", ignoreCase = true) || (id.matches(token) && (token.contains('-') || token.contains('/') || token.contains(':')))
++            }
++    }.distinct().toList()
++}
++
+ /** Bash script for the Files tab's "Commit & push" action. [message] is quoted safely. */
+ internal fun gitCommitAndPushScript(message: String, ghPath: String): String {
+     val quotedMessage = "'" + message.replace("'", "'\\''") + "'"
+diff --git a/app/src/main/java/com/jarves/mh/ui/PocketDevApp.kt b/app/src/main/java/com/jarves/mh/ui/PocketDevApp.kt
+index 649d01d..1558c63 100644
+--- a/app/src/main/java/com/jarves/mh/ui/PocketDevApp.kt
++++ b/app/src/main/java/com/jarves/mh/ui/PocketDevApp.kt
+@@ -376,6 +376,8 @@ fun PocketDevApp(viewModel: MainViewModel = viewModel()) {
+                 onSetLanguage = viewModel::setLanguage,
+                 onStartLogin = viewModel::startAntigravityLogin,
+                 onSubmitCode = viewModel::submitAntigravityCode,
++                onSaveApiKey = viewModel::saveAntigravityApiKeyConfig,
++                onClearApiKey = viewModel::clearAntigravityApiKey,
+                 onContinue = viewModel::finishAntigravityOnboarding,
+                 onSkip = viewModel::skipOnboarding,
+                 onSelectAgent = viewModel::chooseOnboardingAgent,
+@@ -512,6 +514,8 @@ private fun AntigravityOnboardingScreen(
+     onSetLanguage: (String) -> Unit,
+     onStartLogin: () -> Unit,
+     onSubmitCode: (String) -> Unit,
++    onSaveApiKey: (String, String) -> Unit,
++    onClearApiKey: () -> Unit,
+     onContinue: () -> Unit,
+     onSkip: () -> Unit,
+     onSelectAgent: (AgentKind) -> Unit,
+@@ -519,6 +523,8 @@ private fun AntigravityOnboardingScreen(
+ ) {
+     val clipboard = LocalClipboardManager.current
+     var code by rememberSaveable { mutableStateOf("") }
++    var apiKeyInput by rememberSaveable { mutableStateOf("") }
++    var baseUrlInput by rememberSaveable(state.antigravityBaseUrl) { mutableStateOf(state.antigravityBaseUrl) }
+     var showAgentPicker by rememberSaveable { mutableStateOf(false) }
+     if (showAgentPicker) {
+         AgentSwitchSheet(
+@@ -545,62 +551,119 @@ private fun AntigravityOnboardingScreen(
+             Modifier.fillMaxSize().padding(padding).padding(24.dp).verticalScroll(rememberScrollState()),
+             verticalArrangement = Arrangement.spacedBy(14.dp),
+         ) {
+-            Text(stringResource(R.string.ws_agy_connect_google), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
++            Text("FreeLLMAPI (API-key mode)", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+             Text(
+-                stringResource(R.string.ws_agy_connect_desc),
++                "Paste your Termux FreeLLMAPI unified key to use Antigravity without Google sign-in.",
+                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+             )
+-            when (state.antigravityAuth.status) {
+-                AntigravityAuthStatus.SIGNED_OUT, AntigravityAuthStatus.ERROR -> {
+-                    state.antigravityAuth.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+-                    Button(onClick = onStartLogin, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+-                        Text(stringResource(R.string.agent_google_signin))
+-                    }
++            OutlinedTextField(
++                value = apiKeyInput,
++                onValueChange = { apiKeyInput = it },
++                label = { Text(if (state.antigravityApiKeyConfigured) "Replace FreeLLMAPI key (stored encrypted)" else "FreeLLMAPI unified key") },
++                placeholder = { Text("freellmapi-…") },
++                singleLine = true,
++                visualTransformation = PasswordVisualTransformation(),
++                modifier = Modifier.fillMaxWidth(),
++            )
++            OutlinedTextField(
++                value = baseUrlInput,
++                onValueChange = { baseUrlInput = it },
++                label = { Text("FreeLLMAPI base URL (no /v1beta)") },
++                placeholder = { Text(com.jarves.mh.runtime.DEFAULT_FREELLMAPI_BASE_URL) },
++                singleLine = true,
++                modifier = Modifier.fillMaxWidth(),
++            )
++            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++                Button(
++                    onClick = {
++                        onSaveApiKey(apiKeyInput, baseUrlInput)
++                        apiKeyInput = ""
++                    },
++                    enabled = apiKeyInput.isNotBlank() || baseUrlInput.isNotBlank(),
++                    modifier = Modifier.weight(1f).height(52.dp),
++                ) { Text(if (state.antigravityApiKeyConfigured && apiKeyInput.isBlank()) "Save URL" else "Save key") }
++                if (state.antigravityApiKeyConfigured) {
++                    OutlinedButton(
++                        onClick = {
++                            apiKeyInput = ""
++                            onClearApiKey()
++                        },
++                        modifier = Modifier.height(52.dp),
++                    ) { Text("Clear key") }
+                 }
+-                AntigravityAuthStatus.STARTING -> {
+-                    LinearProgressIndicator(Modifier.fillMaxWidth())
+-                    Text(stringResource(R.string.ws_agy_starting_login))
++            }
++            if (state.antigravityApiKeyConfigured) {
++                Surface(color = PocketGreen.copy(alpha = 0.12f), shape = RoundedCornerShape(14.dp)) {
++                    Text(
++                        "FreeLLMAPI API-key mode ready — no Google sign-in required.",
++                        Modifier.fillMaxWidth().padding(16.dp),
++                        color = PocketGreen,
++                        fontWeight = FontWeight.SemiBold,
++                    )
+                 }
+-                AntigravityAuthStatus.COMPLETING -> {
+-                    LinearProgressIndicator(Modifier.fillMaxWidth())
+-                    Text(stringResource(R.string.ws_agy_completing_signin))
++                Button(onClick = onContinue, modifier = Modifier.fillMaxWidth().height(52.dp)) {
++                    Text(stringResource(R.string.action_continue))
+                 }
+-                AntigravityAuthStatus.AWAITING_CODE -> {
+-                    Text(stringResource(R.string.ws_agy_signin_opened))
+-                    state.antigravityAuth.authorizationUrl?.let { url ->
+-                        OutlinedButton(
+-                            onClick = { clipboard.setText(AnnotatedString(url)) },
+-                            modifier = Modifier.fillMaxWidth(),
+-                        ) {
+-                            Icon(Icons.Default.ContentCopy, null, Modifier.size(18.dp))
+-                            Spacer(Modifier.width(8.dp))
+-                            Text(stringResource(R.string.ws_agy_copy_signin_url))
++            } else {
++                HorizontalDivider()
++                Text(stringResource(R.string.ws_agy_connect_google), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
++                Text(
++                    stringResource(R.string.ws_agy_connect_desc),
++                    color = MaterialTheme.colorScheme.onSurfaceVariant,
++                    fontSize = 12.sp,
++                )
++                when (state.antigravityAuth.status) {
++                    AntigravityAuthStatus.SIGNED_OUT, AntigravityAuthStatus.ERROR -> {
++                        state.antigravityAuth.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
++                        OutlinedButton(onClick = onStartLogin, modifier = Modifier.fillMaxWidth().height(48.dp)) {
++                            Text(stringResource(R.string.agent_google_signin))
+                         }
+                     }
+-                    OutlinedTextField(
+-                        value = code,
+-                        onValueChange = { code = it },
+-                        label = { Text(stringResource(R.string.ws_agy_authorization_code)) },
+-                        singleLine = true,
+-                        modifier = Modifier.fillMaxWidth(),
+-                    )
+-                    Button(
+-                        onClick = { onSubmitCode(code); code = "" },
+-                        enabled = code.isNotBlank(),
+-                        modifier = Modifier.fillMaxWidth(),
+-                    ) { Text(stringResource(R.string.ws_agy_complete_signin)) }
+-                }
+-                AntigravityAuthStatus.SIGNED_IN -> {
+-                    Surface(color = PocketGreen.copy(alpha = 0.12f), shape = RoundedCornerShape(14.dp)) {
+-                        Text(
+-                            state.antigravityAuth.accountEmail?.let { stringResource(R.string.ws_agy_connected_as, it) } ?: stringResource(R.string.ws_agy_google_connected),
+-                            Modifier.fillMaxWidth().padding(16.dp),
+-                            color = PocketGreen,
+-                            fontWeight = FontWeight.SemiBold,
++                    AntigravityAuthStatus.STARTING -> {
++                        LinearProgressIndicator(Modifier.fillMaxWidth())
++                        Text(stringResource(R.string.ws_agy_starting_login))
++                    }
++                    AntigravityAuthStatus.COMPLETING -> {
++                        LinearProgressIndicator(Modifier.fillMaxWidth())
++                        Text(stringResource(R.string.ws_agy_completing_signin))
++                    }
++                    AntigravityAuthStatus.AWAITING_CODE -> {
++                        Text(stringResource(R.string.ws_agy_signin_opened))
++                        state.antigravityAuth.authorizationUrl?.let { url ->
++                            OutlinedButton(
++                                onClick = { clipboard.setText(AnnotatedString(url)) },
++                                modifier = Modifier.fillMaxWidth(),
++                            ) {
++                                Icon(Icons.Default.ContentCopy, null, Modifier.size(18.dp))
++                                Spacer(Modifier.width(8.dp))
++                                Text(stringResource(R.string.ws_agy_copy_signin_url))
++                            }
++                        }
++                        OutlinedTextField(
++                            value = code,
++                            onValueChange = { code = it },
++                            label = { Text(stringResource(R.string.ws_agy_authorization_code)) },
++                            singleLine = true,
++                            modifier = Modifier.fillMaxWidth(),
+                         )
++                        Button(
++                            onClick = { onSubmitCode(code); code = "" },
++                            enabled = code.isNotBlank(),
++                            modifier = Modifier.fillMaxWidth(),
++                        ) { Text(stringResource(R.string.ws_agy_complete_signin)) }
+                     }
+-                    Button(onClick = onContinue, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+-                        Text(stringResource(R.string.action_continue))
++                    AntigravityAuthStatus.SIGNED_IN -> {
++                        Surface(color = PocketGreen.copy(alpha = 0.12f), shape = RoundedCornerShape(14.dp)) {
++                            Text(
++                                state.antigravityAuth.accountEmail?.let { stringResource(R.string.ws_agy_connected_as, it) } ?: stringResource(R.string.ws_agy_google_connected),
++                                Modifier.fillMaxWidth().padding(16.dp),
++                                color = PocketGreen,
++                                fontWeight = FontWeight.SemiBold,
++                            )
++                        }
++                        Button(onClick = onContinue, modifier = Modifier.fillMaxWidth().height(52.dp)) {
++                            Text(stringResource(R.string.action_continue))
++                        }
+                     }
+                 }
+             }
+@@ -2599,6 +2662,8 @@ private fun RootScreenHost(
+                     onRefreshAntigravityModels = viewModel::refreshAntigravityModels,
+                     onSetAntigravityModel = viewModel::setAntigravityModel,
+                     onSetAntigravityEffort = viewModel::setAntigravityEffort,
++                    onSaveAntigravityApiKey = viewModel::saveAntigravityApiKeyConfig,
++                    onClearAntigravityApiKey = viewModel::clearAntigravityApiKey,
+                     onOpenMcpServers = onOpenMcpServers,
+                 )
+                 RootScreen.SETTINGS -> SettingsScreen(
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index efd9654..3685aef 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -1,5 +1,5 @@
+ <resources>
+-    <string name="app_name">Mobile Harness</string>
++    <string name="app_name">Mobile Harness (Pool Spike)</string>
+ 
+     <!-- Navigation / Bottom Tabs -->
+     <string name="tab_projects">Projects</string>
+diff --git a/app/src/test/java/com/jarves/mh/runtime/AntigravityBridgeTest.kt b/app/src/test/java/com/jarves/mh/runtime/AntigravityBridgeTest.kt
+index ef7ac49..7a47911 100644
+--- a/app/src/test/java/com/jarves/mh/runtime/AntigravityBridgeTest.kt
++++ b/app/src/test/java/com/jarves/mh/runtime/AntigravityBridgeTest.kt
+@@ -237,4 +237,78 @@ class AntigravityBridgeTest {
+         // agy prints this, ignores --conversation and continues on its own.
+         assertTrue(!isStaleAntigravityConversation("warning: conversation \"0f0e6a52\" not found"))
+     }
++
++    @Test
++    fun `normalizeGeminiBaseUrl strips trailing slash and v1beta suffix`() {
++        assertEquals("http://127.0.0.1:3001", normalizeGeminiBaseUrl(""))
++        assertEquals("http://127.0.0.1:3001", normalizeGeminiBaseUrl("   "))
++        assertEquals("http://127.0.0.1:3001", normalizeGeminiBaseUrl("http://127.0.0.1:3001/"))
++        assertEquals("http://127.0.0.1:3001", normalizeGeminiBaseUrl("http://127.0.0.1:3001/v1beta"))
++        assertEquals("http://localhost:3001", normalizeGeminiBaseUrl("http://localhost:3001/V1BETA/"))
++    }
++
++    @Test
++    fun `antigravityApiKeyEnv returns empty map without key and injects env with key`() {
++        assertTrue(antigravityApiKeyEnv(null, "http://127.0.0.1:3001").isEmpty())
++        assertTrue(antigravityApiKeyEnv("   ", "http://127.0.0.1:3001").isEmpty())
++        assertEquals(
++            mapOf(
++                "GEMINI_API_KEY" to "freellmapi-test-placeholder",
++                "GOOGLE_GEMINI_BASE_URL" to "http://127.0.0.1:3001",
++            ),
++            antigravityApiKeyEnv(" freellmapi-test-placeholder ", "http://127.0.0.1:3001/v1beta"),
++        )
++    }
++
++    @Test
++    fun `ensureAntigravitySettingsFile merges existing json and toggles modelProvider`() {
++        val tempRoot = java.nio.file.Files.createTempDirectory("agy-settings-test").toFile()
++        try {
++            val settingsFile = java.io.File(tempRoot, "root/.gemini/antigravity-cli/settings.json")
++            settingsFile.parentFile!!.mkdirs()
++            settingsFile.writeText("""{"theme":"dark","customFlag":true}""")
++
++            ensureAntigravitySettingsFile(tempRoot, apiKeyMode = true)
++            val enabled = org.json.JSONObject(settingsFile.readText())
++            assertEquals("gemini", enabled.getString("modelProvider"))
++            assertEquals("dark", enabled.getString("theme"))
++            assertTrue(enabled.getBoolean("customFlag"))
++
++            ensureAntigravitySettingsFile(tempRoot, apiKeyMode = false)
++            val disabled = org.json.JSONObject(settingsFile.readText())
++            assertTrue(!disabled.has("modelProvider"))
++            assertEquals("dark", disabled.getString("theme"))
++            assertTrue(disabled.getBoolean("customFlag"))
++        } finally {
++            tempRoot.deleteRecursively()
++        }
++    }
++
++    @Test
++    fun `api-key mode surfaces real redacted errors instead of Google sign-in`() {
++        val message = antigravityFriendlyError(
++            "authentication failed with key freellmapi-abc123XYZ_999 at http://127.0.0.1:3001: connection refused",
++            apiKeyMode = true,
++        )
++        assertTrue(message != ANTIGRAVITY_SIGN_IN_MESSAGE)
++        assertTrue("connection refused" in message)
++        assertTrue("abc123XYZ_999" !in message)
++        assertTrue("freellmapi-••••" in message)
++    }
++
++    @Test
++    fun `api-key model list parser accepts auto and qualified ids`() {
++        val output = """
++            Fetching available models...
++            Available models:
++            auto
++            * gemini-3.1-pro-low
++            - google/gemini-2.5-flash
++            Error: none
++        """.trimIndent()
++        assertEquals(
++            listOf("auto", "gemini-3.1-pro-low", "google/gemini-2.5-flash"),
++            com.jarves.mh.ui.parseAntigravityApiKeyModelList(output.lineSequence()),
++        )
++    }
+ }
