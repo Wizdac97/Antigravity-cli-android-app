@@ -126,12 +126,13 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Publish official GitHub Release
-        if: steps.signing.outputs.release_mode == 'official' && (startsWith(github.ref, 'refs/tags/v') || inputs.publish == true)
+      - name: Publish Android GitHub Release
+        if: (steps.signing.outputs.release_mode == 'official' && (startsWith(github.ref, 'refs/tags/v') || inputs.publish == true)) || (steps.signing.outputs.release_mode == 'preview' && github.ref == 'refs/heads/main')
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.release_tag }}
-          name: Antigravity CLI Android ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.release_tag }}
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || (steps.signing.outputs.release_mode == 'preview' && format('v0.1.0-preview.{0}', github.run_number) || inputs.release_tag) }}
+          name: Antigravity CLI Android ${{ steps.signing.outputs.release_mode == 'preview' && format('Preview v0.1.0-preview.{0}', github.run_number) || (startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.release_tag) }}
+          prerelease: ${{ steps.signing.outputs.release_mode == 'preview' }}
           generate_release_notes: true
           files: |
             mobile-harness-build/app/build/outputs/apk/online/release/app-online-release.apk
