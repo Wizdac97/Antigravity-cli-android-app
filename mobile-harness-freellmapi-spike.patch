@@ -1003,7 +1003,25 @@ index fe4ecf6..56beec1 100644
          return when {
              value.contains("not installed", true) -> str(R.string.vm_antigravity_cli_missing)
              value.contains("sign-in", true) || value.contains("not signed in", true) ||
-@@ -4937,8 +5045,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+@@ -3789,1 +3897,6 @@
+-                    githubAccountLogin() ?: error(str(R.string.vm_github_account_unknown))
++                    val login = githubAccountLogin() ?: error(str(R.string.vm_github_account_unknown))
++                    val (setupExit, setupOutput) = runGitHubCli(listOf("auth", "setup-git"))
++                    check(setupExit == 0) {
++                        setupOutput.ifBlank { "GitHub authenticated, but Git credential helper setup failed." }
++                    }
++                    login
+@@ -3902,2 +4015,9 @@
+         } else {
++            val (setupExit, setupOutput) = runGitHubCli(listOf("auth", "setup-git"))
++            if (setupExit != 0) {
++                _state.update {
++                    it.copy(githubAuthStatus = GitHubAuthStatus.ERROR, githubLogin = login, githubMessage = setupOutput.ifBlank { "GitHub is connected, but Git credential helper setup failed." })
++                }
++                return@withContext
++            }
+             preferences.githubLogin = login
+@@ -4937,8 +5057,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
              _state.update { it.copy(toastMessage = it.agentUpdateMessage) }
              return
          }
@@ -1013,7 +1031,7 @@ index fe4ecf6..56beec1 100644
              _state.update { it.copy(toastMessage = str(R.string.vm_antigravity_signin_before_task)) }
              return
          }
-@@ -5247,6 +5354,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+@@ -5247,6 +5366,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                  _state.value.isRunning &&
                  (_state.value.activeSessionId == null || _state.value.activeSessionId == event.sessionId)
          if (event is RuntimeEvent.SessionFailed && _state.value.agentKind == AgentKind.ANTIGRAVITY &&
@@ -1021,7 +1039,7 @@ index fe4ecf6..56beec1 100644
              event.reason == com.jarves.mh.runtime.ANTIGRAVITY_SIGN_IN_MESSAGE) {
              // Only a confirmed sign-in failure clears the saved account; quota or model
              // errors that merely mention authentication no longer sign the user out (#95).
-@@ -5676,7 +5784,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+@@ -5676,7 +5796,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
          private const val MEMORY_PRESSURE_TERMINAL_LINES = 20
          private const val MEMORY_PRESSURE_LOGCAT_LINES = 500
          private const val MEMORY_PRESSURE_TEXT_CHARS = 64 * 1024
@@ -1030,7 +1048,7 @@ index fe4ecf6..56beec1 100644
          private const val MAX_ATTACHMENTS_PER_MESSAGE = 5
          private const val MAX_PROCESS_OUTPUT_BYTES = 512 * 1024
          private const val ANTIGRAVITY_MODELS_TIMEOUT_MS = 90_000L
-@@ -5711,6 +5819,23 @@ internal fun parseAntigravityModelList(lines: Sequence<String>): List<String> {
+@@ -5711,6 +5831,23 @@ internal fun parseAntigravityModelList(lines: Sequence<String>): List<String> {
      }.distinct().toList()
  }
  
@@ -1054,6 +1072,52 @@ index fe4ecf6..56beec1 100644
  /** Bash script for the Files tab's "Commit & push" action. [message] is quoted safely. */
  internal fun gitCommitAndPushScript(message: String, ghPath: String): String {
      val quotedMessage = "'" + message.replace("'", "'\\''") + "'"
+@@ -5719,24 +5855,37 @@
+         set -u
+         gh=${'$'}{MH_GH:-$ghPath}
+         if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+           echo "This project is not a Git repository."; exit 1
+         fi
+-        login=""
+-        if [ -x "${'$'}gh" ] && "${'$'}gh" auth status >/dev/null 2>&1; then
+-          "${'$'}gh" auth setup-git >/dev/null 2>&1 || true
+-          login=${'$'}("${'$'}gh" api user --jq .login 2>/dev/null || true)
+-        fi
+-        git config user.name >/dev/null 2>&1 || git config user.name "${'$'}{login:-Mobile Harness}"
+-        git config user.email >/dev/null 2>&1 || git config user.email "${'$'}{login:-mobile-harness}@users.noreply.github.com"
++        if [ ! -x "${'$'}gh" ]; then
++          echo "GitHub CLI is not installed. Connect GitHub in Mobile Harness Settings."; exit 1
++        fi
++        if ! "${'$'}gh" auth status >/dev/null 2>&1; then
++          echo "GitHub is not connected. Connect GitHub in Mobile Harness Settings, then retry."; exit 1
++        fi
++        "${'$'}gh" auth setup-git || { echo "Could not configure Git credential helper."; exit 1; }
++        login=${'$'}("${'$'}gh" api user --jq .login 2>/dev/null || true)
++        git config user.name >/dev/null 2>&1 || git config user.name "${'$'}{login:-Mobile Harness}"
++        git config user.email >/dev/null 2>&1 || git config user.email "${'$'}{login:-mobile-harness}@users.noreply.github.com"
+         git add -A || exit 1
+         if git diff --cached --quiet; then
+           echo "Nothing new to commit."
+         else
+           git commit -m $quotedMessage || exit 1
+         fi
+         if ! git remote get-url origin >/dev/null 2>&1; then
+           echo "No 'origin' remote is set. Add one with: git remote add origin <url>"; exit 1
+         fi
++        git fetch origin || { echo "Could not fetch origin. Check the remote URL and GitHub access."; exit 1; }
++        branch=${'$'}(git branch --show-current)
++        if [ -n "${'$'}branch" ] && git show-ref --verify --quiet "refs/remotes/origin/${'$'}branch"; then
++          if ! git merge-base --is-ancestor "origin/${'$'}branch" HEAD; then
++            echo "Remote branch has new commits; rebasing local commits onto origin/${'$'}branch..."
++            if ! git rebase "origin/${'$'}branch"; then
++              echo "Rebase stopped because of conflicts. Resolve them, then run git rebase --continue (or --abort)."; exit 1
++            fi
++          fi
++        fi
+         GIT_TERMINAL_PROMPT=0 git push -u origin HEAD
+     """.trimIndent() + "\n"
+ }
+
 diff --git a/app/src/main/java/com/jarves/mh/ui/PocketDevApp.kt b/app/src/main/java/com/jarves/mh/ui/PocketDevApp.kt
 index 649d01d..1558c63 100644
 --- a/app/src/main/java/com/jarves/mh/ui/PocketDevApp.kt
