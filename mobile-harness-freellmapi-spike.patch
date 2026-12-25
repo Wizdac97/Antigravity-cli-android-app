@@ -1072,7 +1072,7 @@ index fe4ecf6..56beec1 100644
  /** Bash script for the Files tab's "Commit & push" action. [message] is quoted safely. */
  internal fun gitCommitAndPushScript(message: String, ghPath: String): String {
      val quotedMessage = "'" + message.replace("'", "'\\''") + "'"
-@@ -5719,24 +5855,37 @@
+@@ -5718,24 +5855,37 @@
          set -u
          gh=${'$'}{MH_GH:-$ghPath}
          if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
