@@ -7,6 +7,7 @@ on:
     paths:
       - ".github/workflows/build-spike-apk.yml"
       - "mobile-harness-freellmapi-spike.patch"
+      - "scripts/apply-github-git-push-fix.py"
 
 permissions:
   contents: read
