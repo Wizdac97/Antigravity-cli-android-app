@@ -71,3 +71,10 @@ Not affiliated with Google.
   parser keeps full display names such as `Gemini 4 Neon (High)`, fallback
   models match agy's display names, and pool errors explain the fix
   (start FreeLLMAPI in Termux / re-copy unified key / pool limits).
+- v0.2.2: app renamed to **Antigravity CLI** (including localized strings
+  and remaining setup/git author references; same applicationId) with a
+  Google Antigravity-style multi-color arch icon, fixed API-key hello error
+  truncation/redaction, save/clear key race & cache cleanup, `GPT-OSS`-style
+  hyphenated display name parsing, `xhigh` effort toast label, HTTP 401/429
+  word-boundary matching, `CancellationException` handling, onboarding
+  non-local URL warning, and tag-based release publishing in preview mode.
