@@ -59,22 +59,22 @@ func = source[func_start:func_end]
 func = replace_once(
     func,
     '''        login=""
-        if [ -x "$gh" ] && "$gh" auth status >/dev/null 2>&1; then
-          "$gh" auth setup-git >/dev/null 2>&1 || true
-          login=$("$gh" api user --jq .login 2>/dev/null || true)
+        if [ -x "${'$'}gh" ] && "${'$'}gh" auth status >/dev/null 2>&1; then
+          "${'$'}gh" auth setup-git >/dev/null 2>&1 || true
+          login=${'$'}("${'$'}gh" api user --jq .login 2>/dev/null || true)
         fi''',
-    '''        remote_url=$(git remote get-url origin 2>/dev/null) || { echo "No 'origin' remote is set. Add one with: git remote add origin <url>"; exit 1; }
+    '''        remote_url=${'$'}(git remote get-url origin 2>/dev/null) || { echo "No 'origin' remote is set. Add one with: git remote add origin <url>"; exit 1; }
         login=""
-        case "$remote_url" in
+        case "${'$'}remote_url" in
           *github.com*)
-            if [ ! -x "$gh" ]; then
+            if [ ! -x "${'$'}gh" ]; then
               echo "GitHub CLI is not installed. Connect GitHub in Mobile Harness Settings."; exit 1
             fi
-            if ! "$gh" auth status >/dev/null 2>&1; then
+            if ! "${'$'}gh" auth status >/dev/null 2>&1; then
               echo "GitHub is not connected. Connect GitHub in Mobile Harness Settings, then retry."; exit 1
             fi
-            "$gh" auth setup-git || { echo "Could not configure Git credential helper."; exit 1; }
-            login=$("$gh" api user --jq .login 2>/dev/null || true)
+            "${'$'}gh" auth setup-git || { echo "Could not configure Git credential helper."; exit 1; }
+            login=${'$'}("${'$'}gh" api user --jq .login 2>/dev/null || true)
             ;;
         esac''',
     "GitHub remote authentication",
@@ -86,11 +86,11 @@ func = replace_once(
         fi
         GIT_TERMINAL_PROMPT=0 git push -u origin HEAD''',
     '''        git fetch origin || { echo "Could not fetch origin. Check the remote URL and GitHub access."; exit 1; }
-        branch=$(git branch --show-current)
-        if [ -n "$branch" ] && git show-ref --verify --quiet "refs/remotes/origin/$branch"; then
-          if ! git merge-base --is-ancestor "origin/$branch" HEAD; then
-            echo "Remote branch has new commits; rebasing local commits onto origin/$branch..."
-            if ! git rebase "origin/$branch"; then
+        branch=${'$'}(git branch --show-current)
+        if [ -n "${'$'}branch" ] && git show-ref --verify --quiet "refs/remotes/origin/${'$'}branch"; then
+          if ! git merge-base --is-ancestor "origin/${'$'}branch" HEAD; then
+            echo "Remote branch has new commits; rebasing local commits onto origin/${'$'}branch..."
+            if ! git rebase "origin/${'$'}branch"; then
               echo "Rebase stopped because of conflicts. Resolve them, then run git rebase --continue (or --abort)."; exit 1
             fi
           fi
