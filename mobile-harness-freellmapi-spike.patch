@@ -338,7 +338,7 @@ index 9fd305e..ee9b966 100644
  
      private fun recentAntigravityDiagnostic(sinceMillis: Long): String = runCatching {
          val logDir = File(
-@@ -653,10 +740,41 @@ class AntigravityRuntimeBridge(
+@@ -653,10 +740,55 @@ class AntigravityRuntimeBridge(
      }
  }
  
