@@ -33,7 +33,19 @@ Full evidence in `docs/phase-0-results.md`. Summary:
 - `agy --hub` (localhost:4400) in API-key/custom-endpoint mode —
   unverified; decides Phase 1 UI.
 - Model pinning for the Gemini 3.1 Pro (Low) name `agy` requests.
-- No wrapper-app code yet. Phase 1 after the items above.
+- No wrapper-app code yet.
+
+## Decision 2026-12-25: fork Mobile Harness (Phase 0.5 spike)
+
+Wizi chose effective over simple: fork Mobile Harness (MIT) and test
+Antigravity inside it on the FreeLLMAPI pool. Private copy into this
+repo (GitHub forks of public repos stay public), keep license/
+attribution, change applicationId. Minimal patch: env injection at
+`AntigravityRuntimeBridge` (currently `emptyMap()`), settings.json in
+rootfs, API-key auth-gate bypass; spike v1 points at Termux
+FreeLLMAPI localhost:3001. Full plan + pass/fail test:
+`docs/fork-spike-plan.md`. Build needs JDK 17 + Android SDK 36
+(not installed yet).
 
 ## How to run it today (on the phone)
 
