@@ -359,20 +359,34 @@ index 9fd305e..ee9b966 100644
 +        if (isStaleAntigravityConversation(combined)) {
 +            return "The previous Antigravity conversation is no longer available. Send your message again to start a new one."
 +        }
++        // Keep the actionable classification while retaining safe context for diagnostics.
++        val redactedDetails = listOf(rawValue, diagnosticValue)
++            .filter { it.isNotBlank() }
++            .distinct()
++            .joinToString(" | ")
++            .take(500)
++        fun withRedactedDetails(message: String): String =
++            if (redactedDetails.isBlank()) message else "$message\nDetails: $redactedDetails"
 +        val lower = combined.lowercase()
 +        when {
 +            "connection refused" in lower || "failed to connect" in lower ||
 +                "connectex" in lower || "econnrefused" in lower ->
-+                return "FreeLLMAPI isn't reachable (connection refused). Start it in Termux " +
-+                    "(cd ~/freellmapi, then npm run dev), keep Termux battery usage Unrestricted, then retry."
++                return withRedactedDetails(
++                    "FreeLLMAPI isn't reachable (connection refused). Start it in Termux " +
++                        "(cd ~/freellmapi, then npm run dev), keep Termux battery usage Unrestricted, then retry."
++                )
 +            "401" in lower || "unauthorized" in lower || "invalid api key" in lower ||
 +                "api key not valid" in lower || "invalid_api_key" in lower ->
-+                return "FreeLLMAPI rejected the key. Copy the current unified key from the " +
-+                    "FreeLLMAPI dashboard and save it again here."
++                return withRedactedDetails(
++                    "FreeLLMAPI rejected the key. Copy the current unified key from the " +
++                        "FreeLLMAPI dashboard and save it again here."
++                )
 +            "429" in lower || "rate limit" in lower || "quota" in lower ||
 +                "no available provider" in lower || "all providers" in lower ->
-+                return "The FreeLLMAPI pool hit its free limits. Open the dashboard to see " +
-+                    "which providers are paused, wait for a reset, or add another provider key."
++                return withRedactedDetails(
++                    "The FreeLLMAPI pool hit its free limits. Open the dashboard to see " +
++                        "which providers are paused, wait for a reset, or add another provider key."
++                )
 +        }
 +        return when {
 +            rawValue.isNotBlank() -> rawValue.take(500)
