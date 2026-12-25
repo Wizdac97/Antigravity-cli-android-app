@@ -56,3 +56,18 @@ Not affiliated with Google.
 - `docs/proof-of-concept.md` — Phase 0 step-by-step for the POCO X7 Pro
 - `scripts/termux/` — inspectable setup/start/test scripts for Termux
 - `app/` — Android wrapper app (Phase 1, not started yet)
+
+## Status 2026-12-25
+
+- Phase 0 proven on the POCO X7 Pro: `agy` in Termux + FreeLLMAPI pool
+  (Google AI Studio + OpenRouter healthy), file-write and shell tool calls
+  completed with no Google sign-in or plan quota. FreeLLMAPI is bound to
+  `127.0.0.1:3001` only.
+- Phase 1 spike: private Mobile Harness fork via
+  `mobile-harness-freellmapi-spike.patch` (MIT attribution kept), built by
+  GitHub Actions and published as preview prereleases.
+- v0.2.0: app renamed to **FreeLLMAPI** with a levitating-A orbit icon
+  (same applicationId, so updates keep the saved key and runtime), model
+  parser keeps full display names such as `Gemini 4 Neon (High)`, fallback
+  models match agy's display names, and pool errors explain the fix
+  (start FreeLLMAPI in Termux / re-copy unified key / pool limits).
