@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle.kts b/app/build.gradle.kts
-index fcf6d77..e1d29c3 100644
+index fcf6d77..24363ba 100644
 --- a/app/build.gradle.kts
 +++ b/app/build.gradle.kts
 @@ -78,15 +78,15 @@ android {
@@ -16,8 +16,8 @@ index fcf6d77..e1d29c3 100644
          // the tagged release. Gradle properties may still override Play builds.
 -        versionCode = 12
 -        versionName = "1.0.11"
-+        versionCode = 3
-+        versionName = "0.2.2"
++        versionCode = 4
++        versionName = "0.2.3"
          providers.gradleProperty("appVersionCode").orNull?.toIntOrNull()?.let { versionCode = it }
          providers.gradleProperty("appVersionName").orNull?.let { versionName = it }
  
@@ -59,22 +59,55 @@ index 8be43ef..9e801ce 100644
          const val EXTRA_INCLUDE_SETTINGS = "include_settings"
          private const val CHANNEL_ID = "backup"
 diff --git a/app/src/main/java/com/jarves/mh/data/AppPreferences.kt b/app/src/main/java/com/jarves/mh/data/AppPreferences.kt
-index 550774e..8d0cfe9 100644
+index 550774e..77066c6 100644
 --- a/app/src/main/java/com/jarves/mh/data/AppPreferences.kt
 +++ b/app/src/main/java/com/jarves/mh/data/AppPreferences.kt
-@@ -89,6 +89,17 @@ class AppPreferences(private val context: Context) {
+@@ -89,6 +89,50 @@ class AppPreferences(private val context: Context) {
          get() = preferences.getString("agent_antigravity_account_email", "") ?: ""
          set(value) { preferences.edit().putString("agent_antigravity_account_email", value).apply() }
  
-+    /** Root URL for FreeLLMAPI / custom Gemini-compatible endpoint (no /v1beta suffix). */
-+    var antigravityBaseUrl: String
-+        get() = preferences.getString("agent_antigravity_base_url", null)
++    /** Global FreeLLMAPI root URL shared by Antigravity, Claude Code, and DeepSeek Harness. */
++    var freeLlmBaseUrl: String
++        get() = preferences.getString("freellmapi_base_url", null)
 +            ?.takeIf(String::isNotBlank)
++            ?: preferences.getString("agent_antigravity_base_url", null)
++                ?.takeIf(String::isNotBlank)
 +            ?: com.jarves.mh.runtime.DEFAULT_FREELLMAPI_BASE_URL
 +        set(value) {
++            val normalized = com.jarves.mh.runtime.normalizeFreeLlmBaseUrl(value)
 +            preferences.edit()
-+                .putString("agent_antigravity_base_url", com.jarves.mh.runtime.normalizeGeminiBaseUrl(value))
++                .putString("freellmapi_base_url", normalized)
++                .putString("agent_antigravity_base_url", normalized)
 +                .apply()
++        }
++
++    /** Global FreeLLMAPI selected model or routing preset (`auto`, `auto:smart`, `auto:fast`, `auto:cheap`, or model ID). */
++    var freeLlmModel: String
++        get() = preferences.getString("freellmapi_model", null)
++            ?.takeIf(String::isNotBlank)
++            ?: com.jarves.mh.runtime.FREELLMAPI_AUTO_MODEL
++        set(value) {
++            preferences.edit()
++                .putString("freellmapi_model", value.trim().ifBlank { com.jarves.mh.runtime.FREELLMAPI_AUTO_MODEL })
++                .apply()
++        }
++
++    /** Per-agent toggle allowing each agent to use the shared FreeLLMAPI pool or its native sign-in/provider. */
++    fun isFreeLlmEnabledForAgent(agent: AgentKind): Boolean =
++        preferences.getBoolean(freeLlmEnabledKey(agent), true)
++
++    fun setFreeLlmEnabledForAgent(agent: AgentKind, enabled: Boolean) {
++        preferences.edit().putBoolean(freeLlmEnabledKey(agent), enabled).apply()
++    }
++
++    private fun freeLlmEnabledKey(agent: AgentKind): String =
++        "freellmapi_enabled_${agent.stableId.replace('-', '_')}"
++
++    /** Root URL alias for backwards compatibility with earlier patches. */
++    var antigravityBaseUrl: String
++        get() = freeLlmBaseUrl
++        set(value) {
++            freeLlmBaseUrl = value
 +        }
 +
      /** versionCode whose "What's new" dialog the user has already seen. */
@@ -100,7 +133,7 @@ index 8c84b96..0a3b095 100644
      internal fun publish(event: AndroidInstallEvent) {
          _events.tryEmit(event)
 diff --git a/app/src/main/java/com/jarves/mh/runtime/AntigravityRuntimeBridge.kt b/app/src/main/java/com/jarves/mh/runtime/AntigravityRuntimeBridge.kt
-index 9fd305e..b4bfc37 100644
+index 9fd305e..2f0a8f8 100644
 --- a/app/src/main/java/com/jarves/mh/runtime/AntigravityRuntimeBridge.kt
 +++ b/app/src/main/java/com/jarves/mh/runtime/AntigravityRuntimeBridge.kt
 @@ -14,6 +14,7 @@ import java.io.File
@@ -111,7 +144,7 @@ index 9fd305e..b4bfc37 100644
  import kotlinx.coroutines.Dispatchers
  import kotlinx.coroutines.NonCancellable
  import kotlinx.coroutines.TimeoutCancellationException
-@@ -136,24 +137,100 @@ private fun antigravityToolDetail(step: JSONObject, rawName: String): String {
+@@ -136,24 +137,77 @@ private fun antigravityToolDetail(step: JSONObject, rawName: String): String {
          .orEmpty()
  }
  
@@ -120,6 +153,7 @@ index 9fd305e..b4bfc37 100644
      .replace(Regex("(?i)(api[_-]?key|token|secret|password)(\\s*[=:]\\s*)([^\\s'\"]+)"), "$1$2••••")
      .replace(Regex("(?i)(authorization:\\s*bearer\\s+)[^\\s'\"]+"), "$1••••")
 +    .replace(Regex("freellmapi-[A-Za-z0-9_-]+", RegexOption.IGNORE_CASE), "freellmapi-••••")
++    .replace(Regex("mh-proxy-[A-Za-z0-9_-]+", RegexOption.IGNORE_CASE), "mh-proxy-••••")
 +
 +private fun redactToolDetail(value: String): String = redactSecrets(value)
      .replace(Regex("\\s+"), " ")
@@ -138,16 +172,10 @@ index 9fd305e..b4bfc37 100644
  }
  
 -/** Official Antigravity CLI bridge. OAuth and credentials remain owned by agy. */
-+/** Secure vault provider ID for the local FreeLLMAPI unified key. */
-+const val FREELLMAPI_PROVIDER_ID = "freellmapi"
-+
-+/** Default local FreeLLMAPI API root URL (no /v1beta suffix). */
-+const val DEFAULT_FREELLMAPI_BASE_URL = "http://127.0.0.1:3001"
-+
 +/**
-+ * Fallback models used when `agy models` output is unusable in API-key mode.
-+ * Current agy validates --model against display names, so these match the
-+ * names agy itself lists instead of old slug IDs it now rejects.
++ * Fallback models retained only for compatibility with existing code references.
++ * Model discovery in FreeLLMAPI mode reads `GET /v1/models?available=true` directly
++ * and surfaces errors instead of falling back to these names.
 + */
 +val ANTIGRAVITY_API_KEY_FALLBACK_MODELS = listOf(
 +    "Gemini 4 Neon (High)",
@@ -158,28 +186,10 @@ index 9fd305e..b4bfc37 100644
 +)
 +
 +/** Normalizes a Gemini-compatible endpoint root URL; agy appends /v1beta itself. */
-+internal fun normalizeGeminiBaseUrl(raw: String): String {
-+    val trimmed = raw.trim().trimEnd('/')
-+    if (trimmed.isEmpty()) return DEFAULT_FREELLMAPI_BASE_URL
-+    val withScheme = if (trimmed.contains("://")) trimmed else "http://$trimmed"
-+    return withScheme
-+        .replace(Regex("/v1beta$", RegexOption.IGNORE_CASE), "")
-+        .trimEnd('/')
-+        .ifEmpty { DEFAULT_FREELLMAPI_BASE_URL }
-+}
++internal fun normalizeGeminiBaseUrl(raw: String): String = normalizeFreeLlmBaseUrl(raw)
 +
 +/** True when the endpoint stays on this phone, where the unified key belongs. */
-+internal fun isLocalGeminiBaseUrl(raw: String): Boolean {
-+    val hostPort = normalizeGeminiBaseUrl(raw)
-+        .substringAfter("://", "")
-+        .substringBefore('/')
-+    val host = when {
-+        hostPort.startsWith("[") -> hostPort.substringBefore(']').trim('[')
-+        ':' in hostPort -> hostPort.substringBeforeLast(':')
-+        else -> hostPort
-+    }.lowercase()
-+    return host in setOf("127.0.0.1", "localhost", "::1")
-+}
++internal fun isLocalGeminiBaseUrl(raw: String): Boolean = isLocalFreeLlmBaseUrl(raw)
 +
 +/** Builds the agy process environment map for Gemini API-key mode, or empty for OAuth mode. */
 +internal fun antigravityApiKeyEnv(apiKey: String?, baseUrl: String): Map<String, String> {
@@ -217,30 +227,57 @@ index 9fd305e..b4bfc37 100644
  private const val HELLO_TIMEOUT_MILLIS = 90_000L
  
  /**
-@@ -181,6 +258,8 @@ class AntigravityRuntimeBridge(
+@@ -181,6 +235,10 @@ class AntigravityRuntimeBridge(
      private val effort: () -> String,
      private val conversationId: (String) -> String?,
      private val saveConversationId: (String, String) -> Unit,
 +    private val apiKey: () -> String? = { null },
 +    private val baseUrl: () -> String = { DEFAULT_FREELLMAPI_BASE_URL },
++    private val freeLlmConfig: () -> FreeLlmAgentConfig? = { null },
++    private val onRouted: (RoutedResponseInfo) -> Unit = {},
  ) : RuntimeBridge {
      private val installer = RuntimeInstaller(context)
      private val checkpoints = WorkspaceCheckpoints(context.filesDir, context)
-@@ -207,9 +286,13 @@ class AntigravityRuntimeBridge(
+@@ -207,9 +265,29 @@ class AntigravityRuntimeBridge(
              throw IllegalStateException("Antigravity CLI is not installed.")
          }
          val startedAtMillis = System.currentTimeMillis()
-+        val configuredKey = apiKey()?.trim()?.takeIf(String::isNotEmpty)
-+        val apiKeyMode = configuredKey != null
++        val activeFreeLlm = resolveActiveFreeLlm()
++        val apiKeyMode = activeFreeLlm != null
++        var freeLlmProxy: FreeLlmApiProxy? = null
++        var lastRouted: RoutedResponseInfo? = null
          try {
              withTimeout(timeoutMillis) {
                  val installed = installer.installedRuntime()
 +                ensureAntigravitySettingsFile(installed.rootfs, apiKeyMode)
-+                val probeEnv = antigravityApiKeyEnv(configuredKey, baseUrl())
++                val probeEnv = if (activeFreeLlm != null) {
++                    val proxy = FreeLlmApiProxy(
++                        upstreamBaseUrl = activeFreeLlm.baseUrl,
++                        upstreamApiKey = activeFreeLlm.apiKey,
++                        selectedModel = { activeFreeLlm.model },
++                        onRouted = { info ->
++                            lastRouted = info
++                            onRouted(info)
++                        },
++                    ).start()
++                    freeLlmProxy = proxy
++                    antigravityApiKeyEnv(proxy.token, proxy.url)
++                } else {
++                    emptyMap()
++                }
                  val probeDir = File(context.cacheDir, "agy-hello").apply { mkdirs() }
                  val command = buildList {
                      add(RuntimeInstaller.AGY_GUEST_PATH)
-@@ -225,7 +308,7 @@ class AntigravityRuntimeBridge(
+@@ -217,7 +295,7 @@ class AntigravityRuntimeBridge(
+                     addAll(listOf("--output-format", "stream-json"))
+                     addAll(listOf("--print-timeout", "2m"))
+                     add("--dangerously-skip-permissions")
+-                    addAntigravitySelection(model(), effort())
++                    if (!apiKeyMode) addAntigravitySelection(model(), effort())
+                     add("--new-project")
+                 }
+                 val outputFile = File(context.cacheDir, "agy-hello-${System.nanoTime()}.log")
+@@ -225,7 +303,7 @@ class AntigravityRuntimeBridge(
                      installed.proot,
                      installed.rootfs,
                      probeDir,
@@ -249,7 +286,7 @@ index 9fd305e..b4bfc37 100644
                      command,
                      guestWorkspacePath = "/workspace/hello",
                      emulateHardLinks = false,
-@@ -250,7 +333,7 @@ class AntigravityRuntimeBridge(
+@@ -250,7 +328,7 @@ class AntigravityRuntimeBridge(
                                      if (reply == null && !event.response.isNullOrBlank()) reply = event.response
                                      return true
                                  }
@@ -258,16 +295,24 @@ index 9fd305e..b4bfc37 100644
                              }
                              else -> Unit
                          }
-@@ -283,7 +366,7 @@ class AntigravityRuntimeBridge(
+@@ -283,10 +361,14 @@ class AntigravityRuntimeBridge(
                          }
                      }
                      pending.toString().trim().takeIf(String::isNotEmpty)?.let { if (!done) done = handleLine(it) }
 -                    check(done) { friendlyError(pending.toString().takeLast(500).ifBlank { "Antigravity exited without answering" }) }
 +                    check(done) { friendlyError(pending.toString().takeLast(500).ifBlank { "Antigravity exited without answering" }, apiKeyMode) }
                      stopAfterTerminalResult(process)
-                     reply?.trim().takeUnless { it.isNullOrEmpty() } ?: "ok"
+-                    reply?.trim().takeUnless { it.isNullOrEmpty() } ?: "ok"
++                    val baseReply = reply?.trim().takeUnless { it.isNullOrEmpty() } ?: "ok"
++                    lastRouted?.let { info ->
++                        "$baseReply · ${formatRoutedSummary(info)}"
++                    } ?: baseReply
                  } finally {
-@@ -300,12 +383,14 @@ class AntigravityRuntimeBridge(
++                    freeLlmProxy?.close()
+                     runCatching { process.destroy() }
+                     runCatching {
+                         if (process.isAlive) process.destroyForcibly()
+@@ -300,12 +382,14 @@ class AntigravityRuntimeBridge(
              val message = if (diagnostic.isBlank()) {
                  "Antigravity did not answer. Try again."
              } else {
@@ -284,25 +329,51 @@ index 9fd305e..b4bfc37 100644
              )
          }
      }
-@@ -335,6 +420,8 @@ class AntigravityRuntimeBridge(
+@@ -335,6 +419,10 @@ class AntigravityRuntimeBridge(
          }
  
          var skillSession: AgentSkillSession? = null
-+        val configuredKey = apiKey()?.trim()?.takeIf(String::isNotEmpty)
-+        val apiKeyMode = configuredKey != null
++        var freeLlmProxy: FreeLlmApiProxy? = null
++        val activeFreeLlm = resolveActiveFreeLlm()
++        val apiKeyMode = activeFreeLlm != null
++        var lastLoggedRoute = ""
          runCatching {
              RuntimeTaskController.stopAction = {
                  userStopRequested = true
-@@ -343,6 +430,8 @@ class AntigravityRuntimeBridge(
+@@ -343,6 +431,26 @@ class AntigravityRuntimeBridge(
              startForegroundRuntime(projectSlug)
              pushForegroundProgress(R.string.rt_bridge_starting, "Antigravity")
              val installed = installer.installedRuntime()
 +            ensureAntigravitySettingsFile(installed.rootfs, apiKeyMode)
-+            val sessionEnv = antigravityApiKeyEnv(configuredKey, baseUrl())
++            val sessionEnv = if (activeFreeLlm != null) {
++                val proxy = FreeLlmApiProxy(
++                    upstreamBaseUrl = activeFreeLlm.baseUrl,
++                    upstreamApiKey = activeFreeLlm.apiKey,
++                    selectedModel = { activeFreeLlm.model },
++                    onRouted = { info ->
++                        onRouted(info)
++                        val summary = formatRoutedSummary(info)
++                        if (summary != lastLoggedRoute) {
++                            lastLoggedRoute = summary
++                            eventBus.tryEmit(RuntimeEvent.RuntimeLog(sessionId, "Model answered", summary))
++                        }
++                    },
++                ).start()
++                freeLlmProxy = proxy
++                antigravityApiKeyEnv(proxy.token, proxy.url)
++            } else {
++                emptyMap()
++            }
              val workspace = checkpoints.ensureWorkspace(projectId)
              checkpoints.createCheckpoint(projectId, workspace)
              val before = checkpoints.snapshot(workspace)
-@@ -355,7 +444,7 @@ class AntigravityRuntimeBridge(
+@@ -350,12 +458,12 @@ class AntigravityRuntimeBridge(
+             skillSession = AgentSkillSession.prepare(context, installed, com.jarves.mh.model.AgentKind.ANTIGRAVITY,
+                 projectId, workspace, guestWorkspace, selectedSkill)
+             val selectedPrompt = skillSession?.prompt(prompt, selectedSkill) ?: prompt
+-            val command = antigravityCommand(model(), effort(), conversationId(projectId))
++            val command = antigravityCommand(model(), effort(), conversationId(projectId), freeLlmMode = apiKeyMode)
+             val process = installer.process(
                  installed.proot,
                  installed.rootfs,
                  workspace,
@@ -311,7 +382,7 @@ index 9fd305e..b4bfc37 100644
                  command,
                  guestWorkspacePath = guestWorkspace,
                  extraBinds = skillSession?.binds.orEmpty(),
-@@ -414,7 +503,7 @@ class AntigravityRuntimeBridge(
+@@ -414,7 +522,7 @@ class AntigravityRuntimeBridge(
                          } else {
                              val error = event.error ?: event.status
                              if (isStaleAntigravityConversation(error)) saveConversationId(projectId, "")
@@ -320,7 +391,7 @@ index 9fd305e..b4bfc37 100644
                          }
                      }
                      null -> Unit
-@@ -467,7 +556,7 @@ class AntigravityRuntimeBridge(
+@@ -467,7 +575,7 @@ class AntigravityRuntimeBridge(
                  pending.toString().trim().takeIf(String::isNotEmpty)?.let { handleLine(it) }
                  val exit = process.waitFor()
                  check(exit == 0 && resultSeen) {
@@ -329,7 +400,7 @@ index 9fd305e..b4bfc37 100644
                  }
              }
              val paths = checkpoints.changedFiles(workspace, before)
-@@ -487,7 +576,7 @@ class AntigravityRuntimeBridge(
+@@ -487,13 +595,14 @@ class AntigravityRuntimeBridge(
              val message = if (userStopRequested) {
                  "Stopped by user"
              } else {
@@ -338,17 +409,34 @@ index 9fd305e..b4bfc37 100644
              }
              emitFailure(sessionId, message)
              if (userStopRequested) cancelForegroundRuntime()
-@@ -634,7 +723,8 @@ class AntigravityRuntimeBridge(
+             else finishForegroundRuntime(false, projectSlug, message)
+         }
+         skillSession?.close()
++        freeLlmProxy?.close()
+         activeProcess = null
+         activeSessionId = null
+         activeProjectSlug = ""
+@@ -634,7 +743,18 @@ class AntigravityRuntimeBridge(
          }.onFailure { context.stopService(android.content.Intent(context, RuntimeExecutionService::class.java)) }
      }
  
 -    private fun friendlyError(raw: String): String = antigravityFriendlyError(raw)
++    private fun resolveActiveFreeLlm(): FreeLlmAgentConfig? {
++        freeLlmConfig()?.takeIf { it.apiKey.isNotBlank() }?.let { return it }
++        val legacyKey = apiKey()?.trim()?.takeIf(String::isNotEmpty) ?: return null
++        return FreeLlmAgentConfig(
++            baseUrl = baseUrl(),
++            apiKey = legacyKey,
++            model = model().trim().ifBlank { FREELLMAPI_AUTO_MODEL },
++        )
++    }
++
 +    private fun friendlyError(raw: String, apiKeyMode: Boolean = false): String =
 +        antigravityFriendlyError(raw, apiKeyMode = apiKeyMode)
  
      private fun recentAntigravityDiagnostic(sinceMillis: Long): String = runCatching {
          val logDir = File(
-@@ -653,10 +743,57 @@ class AntigravityRuntimeBridge(
+@@ -653,10 +773,57 @@ class AntigravityRuntimeBridge(
      }
  }
  
@@ -409,6 +497,1114 @@ index 9fd305e..b4bfc37 100644
      // A network failure explains a "not logged in" that agy reports when it cannot refresh the token.
      if (ANTIGRAVITY_NETWORK_ERRORS.any { combined.contains(it, ignoreCase = true) }) {
          return "Antigravity could not reach Google. Check your internet or DNS connection, then try again."
+@@ -747,7 +914,27 @@ private val ANTIGRAVITY_NETWORK_ERRORS = listOf(
+ 
+ private class AntigravitySessionException(message: String) : IllegalStateException(message)
+ 
+-internal fun antigravityCommand(model: String, effort: String, conversationId: String?): List<String> = buildList {
++internal fun formatRoutedSummary(info: RoutedResponseInfo): String = buildString {
++    append(info.routedVia)
++    append(" · ")
++    if (info.durationMs >= 1_000L) {
++        append("%.1fs".format(info.durationMs / 1_000.0))
++    } else {
++        append("${info.durationMs}ms")
++    }
++    if (info.fallbackAttempts > 0) {
++        append(" · ")
++        append(info.fallbackAttempts)
++        append(if (info.fallbackAttempts == 1) " fallback" else " fallbacks")
++    }
++}
++
++internal fun antigravityCommand(
++    model: String,
++    effort: String,
++    conversationId: String?,
++    freeLlmMode: Boolean = false,
++): List<String> = buildList {
+     add(RuntimeInstaller.AGY_GUEST_PATH)
+     addAll(listOf("--input-format", "stream-json"))
+     addAll(listOf("--output-format", "stream-json"))
+@@ -755,7 +942,7 @@ internal fun antigravityCommand(model: String, effort: String, conversationId: S
+     // This is intentionally explicit and covered by tests. Antigravity tool calls
+     // do not pass through PocketDev approval dialogs while this mode is enabled.
+     add("--dangerously-skip-permissions")
+-    addAntigravitySelection(model, effort)
++    if (!freeLlmMode) addAntigravitySelection(model, effort)
+     conversationId?.takeIf(String::isNotBlank)?.let {
+         addAll(listOf("--conversation", it))
+     } ?: add("--new-project")
+diff --git a/app/src/main/java/com/jarves/mh/runtime/ClaudeRuntimeBridge.kt b/app/src/main/java/com/jarves/mh/runtime/ClaudeRuntimeBridge.kt
+index 6379599..02f747f 100644
+--- a/app/src/main/java/com/jarves/mh/runtime/ClaudeRuntimeBridge.kt
++++ b/app/src/main/java/com/jarves/mh/runtime/ClaudeRuntimeBridge.kt
+@@ -105,6 +105,8 @@ internal object ProviderRuntimeErrorDetector {
+ class ClaudeRuntimeBridge(
+     private val context: Context,
+     private val secretFor: (ProviderProfile) -> String?,
++    private val freeLlmConfig: () -> FreeLlmAgentConfig? = { null },
++    private val onRouted: (RoutedResponseInfo) -> Unit = {},
+ ) : RuntimeBridge {
+     private val installer = RuntimeInstaller(context)
+     private val eventBus = MutableSharedFlow<RuntimeEvent>(extraBufferCapacity = 64)
+@@ -146,8 +148,13 @@ class ClaudeRuntimeBridge(
+         streamedThinking.clear()
+         eventBus.emit(RuntimeEvent.SessionStarted(sessionId))
+         pushForegroundProgress(R.string.rt_bridge_starting, "Claude Code")
+-        val secret = secretFor(provider).orEmpty().ifBlank { localServerPlaceholderKey(provider) }
+-        if (secret.isBlank()) {
++        val activeFreeLlm = freeLlmConfig()?.takeIf { it.apiKey.isNotBlank() }
++        val secret = if (activeFreeLlm != null) {
++            ""
++        } else {
++            secretFor(provider).orEmpty().ifBlank { localServerPlaceholderKey(provider) }
++        }
++        if (activeFreeLlm == null && secret.isBlank()) {
+             val message = if (provider.kind == ProviderKind.CLAUDE) {
+                 "No Claude subscription token is saved. Add one from Agent → AI provider."
+             } else {
+@@ -160,6 +167,8 @@ class ClaudeRuntimeBridge(
+         var skillSession: AgentSkillSession? = null
+         var formatGateway: LocalFormatGateway? = null
+         var openRouterGateway: OpenRouterRoutingGateway? = null
++        var freeLlmProxy: FreeLlmApiProxy? = null
++        var lastLoggedRoute = ""
+         runCatching {
+             RuntimeTaskController.stopAction = {
+                 userStopRequested = true
+@@ -181,19 +190,48 @@ class ClaudeRuntimeBridge(
+             val workspace = ensureWorkspace(projectId)
+             createCheckpoint(projectId, workspace)
+             val before = snapshot(workspace)
+-            formatGateway = if (provider.kind.protocol in setOf(
+-                    com.jarves.mh.model.ProviderProtocol.OPENAI_CHAT,
+-                    com.jarves.mh.model.ProviderProtocol.OPENAI_RESPONSES,
+-                )) LocalFormatGateway(provider, secret).start() else null
+-            openRouterGateway = if (
+-                provider.kind == ProviderKind.LLM_ROUTER && provider.openRouterProviders.isNotEmpty()
+-            ) OpenRouterRoutingGateway(provider, secret).start() else null
+-            val launch = RuntimeLaunchConfigBuilder.build(
+-                provider,
+-                authToken = secret,
+-                localGatewayUrl = formatGateway?.url ?: openRouterGateway?.url,
+-            )
+-            Log.d("ClaudeBridge", "Provider: ${provider.kind}, Model: ${provider.model}, BaseUrl: ${provider.baseUrl}")
++            val launch = if (activeFreeLlm != null) {
++                val proxy = FreeLlmApiProxy(
++                    upstreamBaseUrl = activeFreeLlm.baseUrl,
++                    upstreamApiKey = activeFreeLlm.apiKey,
++                    selectedModel = { activeFreeLlm.model },
++                    onRouted = { info ->
++                        onRouted(info)
++                        val summary = formatRoutedSummary(info)
++                        if (summary != lastLoggedRoute) {
++                            lastLoggedRoute = summary
++                            eventBus.tryEmit(RuntimeEvent.RuntimeLog(sessionId, "Model answered", summary))
++                        }
++                    },
++                ).start()
++                freeLlmProxy = proxy
++                val effectiveModel = activeFreeLlm.model.trim().ifBlank { FREELLMAPI_AUTO_MODEL }
++                val effectiveProfile = ProviderProfile(
++                    kind = ProviderKind.CUSTOM,
++                    baseUrl = proxy.url,
++                    model = effectiveModel,
++                    hasSecret = true,
++                )
++                RuntimeLaunchConfigBuilder.build(
++                    effectiveProfile,
++                    authToken = proxy.token,
++                    smallModel = freeLlmSmallModel(effectiveModel),
++                )
++            } else {
++                formatGateway = if (provider.kind.protocol in setOf(
++                        com.jarves.mh.model.ProviderProtocol.OPENAI_CHAT,
++                        com.jarves.mh.model.ProviderProtocol.OPENAI_RESPONSES,
++                    )) LocalFormatGateway(provider, secret).start() else null
++                openRouterGateway = if (
++                    provider.kind == ProviderKind.LLM_ROUTER && provider.openRouterProviders.isNotEmpty()
++                ) OpenRouterRoutingGateway(provider, secret).start() else null
++                RuntimeLaunchConfigBuilder.build(
++                    provider,
++                    authToken = secret,
++                    localGatewayUrl = formatGateway?.url ?: openRouterGateway?.url,
++                )
++            }
++            Log.d("ClaudeBridge", "Provider: ${if (activeFreeLlm != null) "FreeLLMAPI" else provider.kind}, Model: ${launch.environment["ANTHROPIC_MODEL"] ?: provider.model}")
+             Log.d("ClaudeBridge", "Launch environment keys: ${launch.environment.keys}")
+ 
+             // Build a context-aware prompt that includes conversation history
+@@ -322,6 +360,7 @@ class ClaudeRuntimeBridge(
+         skillSession?.close()
+         formatGateway?.close()
+         openRouterGateway?.close()
++        freeLlmProxy?.close()
+         activeProcess = null
+         activeSessionId = null
+         RuntimeTaskController.stopAction = null
+diff --git a/app/src/main/java/com/jarves/mh/runtime/DshRuntimeBridge.kt b/app/src/main/java/com/jarves/mh/runtime/DshRuntimeBridge.kt
+index ecc39b9..4ea8709 100644
+--- a/app/src/main/java/com/jarves/mh/runtime/DshRuntimeBridge.kt
++++ b/app/src/main/java/com/jarves/mh/runtime/DshRuntimeBridge.kt
+@@ -44,6 +44,8 @@ import org.json.JSONObject
+ class DshRuntimeBridge(
+     private val context: Context,
+     private val secretFor: (ProviderProfile) -> String?,
++    private val freeLlmConfig: () -> FreeLlmAgentConfig? = { null },
++    private val onRouted: (RoutedResponseInfo) -> Unit = {},
+ ) : RuntimeBridge {
+     private val installer = RuntimeInstaller(context)
+     private val checkpoints = WorkspaceCheckpoints(context.filesDir, context)
+@@ -71,12 +73,17 @@ class DshRuntimeBridge(
+         lastThinkingUpdateAt = 0L
+         eventBus.emit(RuntimeEvent.SessionStarted(sessionId))
+         pushForegroundProgress(R.string.rt_bridge_starting, "DeepSeek Harness")
+-        val secret = secretFor(provider).orEmpty().ifBlank { localServerPlaceholderKey(provider) }
+-        if (secret.isBlank()) {
++        val activeFreeLlm = freeLlmConfig()?.takeIf { it.apiKey.isNotBlank() }
++        val secret = if (activeFreeLlm != null) {
++            ""
++        } else {
++            secretFor(provider).orEmpty().ifBlank { localServerPlaceholderKey(provider) }
++        }
++        if (activeFreeLlm == null && secret.isBlank()) {
+             eventBus.emit(RuntimeEvent.SessionFailed(sessionId, "No API key is saved for ${provider.kind.title}."))
+             return@withContext sessionId
+         }
+-        if (provider.kind == ProviderKind.CLAUDE) {
++        if (activeFreeLlm == null && provider.kind == ProviderKind.CLAUDE) {
+             eventBus.emit(
+                 RuntimeEvent.SessionFailed(
+                     sessionId,
+@@ -88,6 +95,8 @@ class DshRuntimeBridge(
+ 
+         var skillSession: AgentSkillSession? = null
+         var openRouterGateway: OpenRouterRoutingGateway? = null
++        var freeLlmProxy: FreeLlmApiProxy? = null
++        var lastLoggedRoute = ""
+         runCatching {
+             RuntimeTaskController.stopAction = {
+                 userStopRequested = true
+@@ -109,27 +118,59 @@ class DshRuntimeBridge(
+             val workspace = checkpoints.ensureWorkspace(projectId)
+             checkpoints.createCheckpoint(projectId, workspace)
+             val before = checkpoints.snapshot(workspace)
+-            val baseRoute = DshRouteMapper.forProfile(provider)
+-            openRouterGateway = if (
+-                provider.kind == ProviderKind.LLM_ROUTER && provider.openRouterProviders.isNotEmpty()
+-            ) OpenRouterRoutingGateway(provider, secret).start() else null
+-            val route = withOpenCodeGoSession(
+-                if (openRouterGateway != null && baseRoute.custom != null) {
+-                    baseRoute.copy(custom = baseRoute.custom.copy(baseUrl = openRouterGateway!!.url))
+-                } else {
+-                    baseRoute
+-                },
+-                provider,
+-                // dsh starts a fresh process per turn; the project is this app's conversation.
+-                conversationId = projectId,
+-            )
+-            writeDshSettings(installed.rootfs, route, provider)
++            val effectiveProvider: ProviderProfile
++            val route: DshRoute
++            val launchSecret: String
++            if (activeFreeLlm != null) {
++                val proxy = FreeLlmApiProxy(
++                    upstreamBaseUrl = activeFreeLlm.baseUrl,
++                    upstreamApiKey = activeFreeLlm.apiKey,
++                    selectedModel = { activeFreeLlm.model },
++                    onRouted = { info ->
++                        onRouted(info)
++                        val summary = formatRoutedSummary(info)
++                        if (summary != lastLoggedRoute) {
++                            lastLoggedRoute = summary
++                            eventBus.tryEmit(RuntimeEvent.RuntimeLog(sessionId, "Model answered", summary))
++                        }
++                    },
++                ).start()
++                freeLlmProxy = proxy
++                val effectiveModel = activeFreeLlm.model.trim().ifBlank { FREELLMAPI_AUTO_MODEL }
++                effectiveProvider = ProviderProfile(
++                    kind = ProviderKind.CUSTOM,
++                    baseUrl = "${proxy.url}/v1",
++                    model = effectiveModel,
++                    hasSecret = true,
++                    dshApi = "openai-completions",
++                )
++                route = DshRouteMapper.forFreeLlm(proxy.url, effectiveModel)
++                launchSecret = proxy.token
++            } else {
++                effectiveProvider = provider
++                val baseRoute = DshRouteMapper.forProfile(provider)
++                openRouterGateway = if (
++                    provider.kind == ProviderKind.LLM_ROUTER && provider.openRouterProviders.isNotEmpty()
++                ) OpenRouterRoutingGateway(provider, secret).start() else null
++                route = withOpenCodeGoSession(
++                    if (openRouterGateway != null && baseRoute.custom != null) {
++                        baseRoute.copy(custom = baseRoute.custom.copy(baseUrl = openRouterGateway!!.url))
++                    } else {
++                        baseRoute
++                    },
++                    provider,
++                    // dsh starts a fresh process per turn; the project is this app's conversation.
++                    conversationId = projectId,
++                )
++                launchSecret = secret
++            }
++            writeDshSettings(installed.rootfs, route, effectiveProvider)
+             val environment = linkedMapOf(
+                 "DSH_HOME" to DSH_HOME_GUEST_PATH,
+                 // PocketDev already confines the whole Linux guest with PRoot. Let dsh
+                 // use every tool inside that boundary without an unavailable approval UI.
+                 "DSH_PERMISSION_MODE" to "danger-full-access",
+-                route.keyEnv to secret,
++                route.keyEnv to launchSecret,
+             )
+             if (route.keyEnv != FALLBACK_KEY_ENV) environment.remove(FALLBACK_KEY_ENV)
+ 
+@@ -139,7 +180,7 @@ class DshRuntimeBridge(
+             val request = skillSession?.prompt(prompt, selectedSkill) ?: prompt
+             val contextPrompt = buildContextPrompt(request, conversationHistory, guestWorkspacePath, projectKind)
+             val command = listOf("/usr/local/bin/dsh", "--profile", "sdk") + skillSession?.arguments.orEmpty()
+-            Log.d("DshBridge", "Route: ${route.name}, Model: ${provider.model}")
++            Log.d("DshBridge", "Route: ${route.name}, Model: ${effectiveProvider.model}")
+             val taskStartedAt = android.os.SystemClock.elapsedRealtime()
+             var attemptPrompt = contextPrompt
+             var autoContinues = 0
+@@ -165,7 +206,7 @@ class DshRuntimeBridge(
+                     process = process,
+                     sessionId = sessionId,
+                     route = route,
+-                    model = provider.model.ifBlank { route.defaultModel },
++                    model = effectiveProvider.model.ifBlank { route.defaultModel },
+                     guestWorkspacePath = guestWorkspacePath,
+                     prompt = attemptPrompt,
+                 )
+@@ -246,6 +287,7 @@ class DshRuntimeBridge(
+         }
+         skillSession?.close()
+         openRouterGateway?.close()
++        freeLlmProxy?.close()
+         activeProcess = null
+         activeSessionId = null
+         RuntimeTaskController.stopAction = null
+@@ -860,6 +902,18 @@ internal fun buildDshSettings(route: DshRoute, provider: ProviderProfile): Strin
+ private fun dshYamlQuote(value: String): String = "'${value.replace("'", "''")}'"
+ 
+ internal object DshRouteMapper {
++    /**
++     * Builds the native OpenAI Chat Completions route for FreeLLMAPI through our
++     * loopback proxy (`<proxyUrl>/v1/chat/completions`), avoiding Anthropic↔OpenAI
++     * translation overhead and keeping the real encrypted key out of guest env vars.
++     */
++    fun forFreeLlm(proxyBaseUrl: String, model: String): DshRoute = DshRoute(
++        name = "mh-freellmapi",
++        keyEnv = DshRuntimeBridge.FALLBACK_KEY_ENV,
++        defaultModel = model.trim().ifBlank { FREELLMAPI_AUTO_MODEL },
++        custom = DshCustomRoute("openai-completions", "${proxyBaseUrl.trimEnd('/')}/v1"),
++    )
++
+     fun forProfile(profile: ProviderProfile): DshRoute {
+         val model = profile.model.ifBlank { profile.kind.defaultModel }
+         return when (profile.kind) {
+diff --git a/app/src/main/java/com/jarves/mh/runtime/FreeLlmApi.kt b/app/src/main/java/com/jarves/mh/runtime/FreeLlmApi.kt
+new file mode 100644
+index 0000000..ea7aea4
+--- /dev/null
++++ b/app/src/main/java/com/jarves/mh/runtime/FreeLlmApi.kt
+@@ -0,0 +1,756 @@
++package com.jarves.mh.runtime
++
++import java.io.BufferedInputStream
++import java.io.BufferedOutputStream
++import java.io.ByteArrayOutputStream
++import java.net.HttpURLConnection
++import java.net.InetAddress
++import java.net.ServerSocket
++import java.net.Socket
++import java.net.URL
++import java.net.URLEncoder
++import java.security.MessageDigest
++import java.security.SecureRandom
++import java.util.Base64
++import java.util.Locale
++import java.util.concurrent.atomic.AtomicBoolean
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.withContext
++import org.json.JSONArray
++import org.json.JSONObject
++
++/** Vault provider ID for the single global FreeLLMAPI unified key shared across all agents. */
++const val FREELLMAPI_PROVIDER_ID = "freellmapi"
++
++/** Default local FreeLLMAPI API root URL (no /v1 or /v1beta suffix). */
++const val DEFAULT_FREELLMAPI_BASE_URL = "http://127.0.0.1:3001"
++
++/** Default routing model tag for FreeLLMAPI. */
++const val FREELLMAPI_AUTO_MODEL = "auto"
++
++/** Model entry exposed by FreeLLMAPI `GET /v1/models?available=true` or built-in routing presets. */
++data class FreeLlmModel(
++    val id: String,
++    val displayName: String,
++    val provider: String = "",
++    val supportsTools: Boolean? = null,
++    val supportsVision: Boolean? = null,
++    val contextWindow: Int? = null,
++    val executionStatus: String = "",
++    val isPreset: Boolean = false,
++    val subtitle: String = "",
++)
++
++/** Routing presets always available at the top of the FreeLLMAPI model picker. */
++val FREELLMAPI_ROUTING_PRESETS: List<FreeLlmModel> = listOf(
++    FreeLlmModel(
++        id = "auto",
++        displayName = "Default (auto)",
++        provider = "router",
++        supportsTools = true,
++        isPreset = true,
++        subtitle = "Balanced routing & automatic failover",
++    ),
++    FreeLlmModel(
++        id = "auto:smart",
++        displayName = "Smartest (auto:smart)",
++        provider = "router",
++        supportsTools = true,
++        isPreset = true,
++        subtitle = "Highest-intelligence available model",
++    ),
++    FreeLlmModel(
++        id = "auto:fast",
++        displayName = "Fastest (auto:fast)",
++        provider = "router",
++        supportsTools = true,
++        isPreset = true,
++        subtitle = "Lowest latency & fastest throughput",
++    ),
++    FreeLlmModel(
++        id = "auto:cheap",
++        displayName = "Cheapest (auto:cheap)",
++        provider = "router",
++        supportsTools = true,
++        isPreset = true,
++        subtitle = "Free-tier / lowest-cost priority",
++    ),
++)
++
++/** Effective per-session configuration passed to agent bridges when FreeLLMAPI is active. */
++data class FreeLlmAgentConfig(
++    val baseUrl: String,
++    val apiKey: String,
++    val model: String = FREELLMAPI_AUTO_MODEL,
++)
++
++/** Telemetry extracted from FreeLLMAPI response headers without logging secrets. */
++data class RoutedResponseInfo(
++    val routedVia: String,
++    val requestedModel: String,
++    val fallbackAttempts: Int,
++    val durationMs: Long,
++    val statusCode: Int,
++    val endpoint: String,
++)
++
++sealed interface FreeLlmModelsResult {
++    data class Success(
++        val models: List<FreeLlmModel>,
++        val rawCount: Int,
++        val toolCapableCount: Int,
++        val filteredOutCount: Int,
++        val durationMs: Long,
++    ) : FreeLlmModelsResult
++
++    data class Failure(
++        val message: String,
++        val statusCode: Int = 0,
++    ) : FreeLlmModelsResult
++}
++
++/** Normalizes a FreeLLMAPI root URL by stripping trailing API path suffixes. */
++internal fun normalizeFreeLlmBaseUrl(raw: String): String {
++    val trimmed = raw.trim().trimEnd('/')
++    if (trimmed.isEmpty()) return DEFAULT_FREELLMAPI_BASE_URL
++    val withScheme = if (trimmed.contains("://")) trimmed else "http://$trimmed"
++    var normalized = withScheme.trimEnd('/')
++    val suffixes = listOf("/v1beta", "/v1/messages", "/v1/chat/completions", "/anthropic", "/v1")
++    var changed = true
++    while (changed) {
++        changed = false
++        for (suffix in suffixes) {
++            if (normalized.endsWith(suffix, ignoreCase = true)) {
++                normalized = normalized.dropLast(suffix.length).trimEnd('/')
++                changed = true
++            }
++        }
++    }
++    return normalized.ifEmpty { DEFAULT_FREELLMAPI_BASE_URL }
++}
++
++/** True when [raw] stays on this device's loopback interface. */
++internal fun isLocalFreeLlmBaseUrl(raw: String): Boolean {
++    val hostPort = normalizeFreeLlmBaseUrl(raw)
++        .substringAfter("://", "")
++        .substringBefore('/')
++    val host = when {
++        hostPort.startsWith("[") -> hostPort.substringBefore(']').trim('[')
++        ':' in hostPort -> hostPort.substringBeforeLast(':')
++        else -> hostPort
++    }.lowercase(Locale.ROOT)
++    return host in setOf("127.0.0.1", "localhost", "::1")
++}
++
++/**
++ * Picks Claude Code's small/fast model for background calls.
++ * Auto modes route helper calls to `auto:fast` for snappier agent loops;
++ * explicit pinned models stay pinned so user choice is respected.
++ */
++internal fun freeLlmSmallModel(selectedModel: String): String {
++    val cleaned = selectedModel.trim().ifBlank { FREELLMAPI_AUTO_MODEL }
++    return if (cleaned in setOf("auto", "auto:smart", "auto:cheap")) "auto:fast" else cleaned
++}
++
++/** Display label for a selected FreeLLMAPI model ID or routing preset. */
++fun freeLlmModelDisplayName(modelId: String, catalog: List<FreeLlmModel> = emptyList()): String {
++    val cleaned = modelId.trim().ifBlank { FREELLMAPI_AUTO_MODEL }
++    FREELLMAPI_ROUTING_PRESETS.firstOrNull { it.id == cleaned }?.let { return it.displayName }
++    catalog.firstOrNull { it.id == cleaned }?.displayName?.takeIf(String::isNotBlank)?.let { return it }
++    return cleaned
++}
++
++/**
++ * Filters a FreeLLMAPI catalog to models suitable for tool-calling agent tasks.
++ * When at least one model carries explicit tool capability metadata (`supportsTools`),
++ * models known not to support tools (or missing the flag) are excluded. If the server
++ * omits capability metadata entirely, all returned models remain selectable.
++ */
++internal fun toolCapableAgentModels(models: List<FreeLlmModel>): List<FreeLlmModel> {
++    val nonPresets = models.filterNot(FreeLlmModel::isPreset)
++    val hasExplicitToolFlag = nonPresets.any { it.supportsTools != null }
++    return if (hasExplicitToolFlag) {
++        models.filter { it.isPreset || it.supportsTools == true }
++    } else {
++        models
++    }
++}
++
++/** Parses FreeLLMAPI `GET /v1/models?available=true` payloads. */
++object FreeLlmModelParser {
++    fun parse(json: String, availableOnly: Boolean = true): List<FreeLlmModel> {
++        val trimmed = json.trim()
++        if (trimmed.isEmpty()) return emptyList()
++        val array = when {
++            trimmed.startsWith("[") -> JSONArray(trimmed)
++            else -> {
++                val root = JSONObject(trimmed)
++                root.optJSONArray("data")
++                    ?: root.optJSONArray("models")
++                    ?: throw IllegalArgumentException("Unexpected /v1/models response format (missing 'data' array).")
++            }
++        }
++        val parsed = buildList {
++            for (index in 0 until array.length()) {
++                when (val item = array.opt(index)) {
++                    is String -> {
++                        val id = item.trim()
++                        if (id.isNotEmpty()) add(FreeLlmModel(id = id, displayName = id))
++                    }
++                    is JSONObject -> {
++                        val id = item.optString("id").ifBlank { item.optString("name") }.trim()
++                        if (id.isEmpty()) continue
++                        val executionStatus = item.optString("execution_status")
++                            .ifBlank { item.optString("executionStatus") }
++                            .ifBlank { item.optString("status") }
++                            .trim()
++                            .lowercase(Locale.ROOT)
++                        if (availableOnly && executionStatus.isNotEmpty() &&
++                            executionStatus !in setOf("ready", "available", "healthy", "active")
++                        ) {
++                            continue
++                        }
++                        val displayName = item.optString("display_name")
++                            .ifBlank { item.optString("displayName") }
++                            .ifBlank { id }
++                            .trim()
++                        val provider = item.optString("owned_by")
++                            .ifBlank { item.optString("provider") }
++                            .ifBlank { id.substringBefore('/', "") }
++                            .trim()
++                        val supportsTools = parseToolSupport(item)
++                        val supportsVision = parseOptionalBoolean(item, "supportsVision", "supports_vision")
++                            ?: item.optJSONObject("capabilities")?.let { parseOptionalBoolean(it, "vision", "supportsVision") }
++                        val contextWindow = parseOptionalInt(item, "context_window", "contextWindow", "context_length")
++                        add(
++                            FreeLlmModel(
++                                id = id,
++                                displayName = displayName,
++                                provider = provider,
++                                supportsTools = supportsTools,
++                                supportsVision = supportsVision,
++                                contextWindow = contextWindow,
++                                executionStatus = executionStatus,
++                                isPreset = false,
++                            ),
++                        )
++                    }
++                }
++            }
++        }
++        return parsed
++            .distinctBy { it.id }
++            .sortedWith(compareBy({ it.displayName.lowercase(Locale.ROOT) }, { it.id.lowercase(Locale.ROOT) }))
++    }
++
++    private fun parseToolSupport(item: JSONObject): Boolean? {
++        parseOptionalBoolean(item, "supportsTools", "supports_tools", "tool_calling", "supports_function_calling")
++            ?.let { return it }
++        item.optJSONObject("capabilities")?.let { caps ->
++            parseOptionalBoolean(caps, "tools", "supportsTools", "supports_tools", "function_calling")
++                ?.let { return it }
++        }
++        item.optJSONArray("supported_parameters")?.let { params ->
++            val values = (0 until params.length()).mapNotNull { params.optString(it).takeIf(String::isNotBlank) }
++            if (values.isNotEmpty()) {
++                return values.any { it.equals("tools", true) || it.equals("tool_choice", true) }
++            }
++        }
++        return null
++    }
++
++    private fun parseOptionalBoolean(obj: JSONObject, vararg keys: String): Boolean? {
++        for (key in keys) {
++            if (!obj.has(key) || obj.isNull(key)) continue
++            val value = obj.opt(key)
++            if (value is Boolean) return value
++            if (value is String) {
++                if (value.equals("true", true)) return true
++                if (value.equals("false", true)) return false
++            }
++        }
++        return null
++    }
++
++    private fun parseOptionalInt(obj: JSONObject, vararg keys: String): Int? {
++        for (key in keys) {
++            if (!obj.has(key) || obj.isNull(key)) continue
++            val value = obj.optInt(key, -1)
++            if (value > 0) return value
++        }
++        return null
++    }
++}
++
++/** HTTP client for FreeLLMAPI model discovery and health checks. Never logs API keys. */
++object FreeLlmApiClient {
++    suspend fun fetchAvailableModels(
++        baseUrl: String,
++        apiKey: String,
++        connectTimeoutMs: Int = 8_000,
++        readTimeoutMs: Int = 15_000,
++    ): FreeLlmModelsResult = withContext(Dispatchers.IO) {
++        val cleanedKey = apiKey.trim()
++        if (cleanedKey.isEmpty()) {
++            return@withContext FreeLlmModelsResult.Failure("Paste a FreeLLMAPI unified key first.")
++        }
++        val root = normalizeFreeLlmBaseUrl(baseUrl)
++        val endpoint = "$root/v1/models?available=true"
++        val startedNs = System.nanoTime()
++        runCatching {
++            val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
++                requestMethod = "GET"
++                connectTimeout = connectTimeoutMs
++                readTimeout = readTimeoutMs
++                setRequestProperty("Accept", "application/json")
++                setRequestProperty("Authorization", "Bearer $cleanedKey")
++                setRequestProperty("x-api-key", cleanedKey)
++            }
++            try {
++                val code = connection.responseCode
++                val durationMs = ((System.nanoTime() - startedNs) / 1_000_000L).coerceAtLeast(0L)
++                val stream = if (code in 200..299) connection.inputStream else connection.errorStream
++                val body = stream?.bufferedReader()?.use { it.readText().take(MAX_MODELS_RESPONSE_CHARS) }.orEmpty()
++                if (code !in 200..299) {
++                    val serverMsg = extractRedactedError(body)
++                    val message = when (code) {
++                        401, 403 -> "FreeLLMAPI rejected the key (HTTP $code). Copy the current unified key from the dashboard and save it again."
++                        404 -> "FreeLLMAPI returned HTTP 404 at $endpoint. Check the base URL."
++                        429 -> "FreeLLMAPI rate-limited the model list request (HTTP 429). Retry shortly."
++                        in 500..599 -> "FreeLLMAPI server error (HTTP $code)."
++                        else -> "FreeLLMAPI returned HTTP $code."
++                    } + if (serverMsg.isNotBlank()) "\n$serverMsg" else ""
++                    return@withContext FreeLlmModelsResult.Failure(redactSecrets(message), code)
++                }
++                val parsed = FreeLlmModelParser.parse(body, availableOnly = true)
++                if (parsed.isEmpty()) {
++                    return@withContext FreeLlmModelsResult.Failure(
++                        "FreeLLMAPI replied with 0 available models. Check your provider keys and health in the FreeLLMAPI dashboard.",
++                        code,
++                    )
++                }
++                val agentModels = toolCapableAgentModels(parsed)
++                FreeLlmModelsResult.Success(
++                    models = agentModels,
++                    rawCount = parsed.size,
++                    toolCapableCount = agentModels.size,
++                    filteredOutCount = (parsed.size - agentModels.size).coerceAtLeast(0),
++                    durationMs = durationMs,
++                )
++            } finally {
++                connection.disconnect()
++            }
++        }.getOrElse { error ->
++            val raw = redactSecrets(error.message.orEmpty())
++            val lower = raw.lowercase(Locale.ROOT)
++            val friendly = when {
++                "connection refused" in lower || "econnrefused" in lower || "failed to connect" in lower ->
++                    "Can't reach FreeLLMAPI at $root (connection refused). Start it in Termux (cd ~/freellmapi && npm run dev) and retry."
++                "timeout" in lower || "timed out" in lower ->
++                    "Timed out reaching FreeLLMAPI at $root. Check that the server is running and responsive."
++                else -> "Failed to load models from $endpoint: ${raw.ifBlank { error.javaClass.simpleName }}"
++            }
++            FreeLlmModelsResult.Failure(friendly)
++        }
++    }
++
++    internal fun extractRedactedError(body: String): String {
++        if (body.isBlank()) return ""
++        val extracted = runCatching {
++            val root = JSONObject(body)
++            when (val error = root.opt("error")) {
++                is JSONObject -> error.optString("message").ifBlank { error.optString("detail") }
++                is String -> error
++                else -> root.optString("message").ifBlank { root.optString("detail") }
++            }
++        }.getOrNull().orEmpty().ifBlank { body.take(240) }
++        return redactSecrets(extracted).replace(Regex("\\s+"), " ").trim().take(280)
++    }
++
++    private const val MAX_MODELS_RESPONSE_CHARS = 4 * 1024 * 1024
++}
++
++/** Pure, testable request rewriting helpers used by [FreeLlmApiProxy]. */
++internal object FreeLlmRequestRewriter {
++    private val GEMINI_MODEL_PATH = Regex("^(/v1beta/models/)([^:]+)(:[^/]+)$")
++
++    /**
++     * Rewrites `/v1beta/models/<anything>:<action>` to target [selectedModel],
++     * URL-encoding `:` and `/` in the model ID so routing tags like `auto:smart`
++     * and provider-prefixed IDs like `groq/llama-3.3-70b-versatile` never break
++     * the `:action` separator. Preserves query strings such as `?alt=sse`.
++     */
++    fun rewriteGeminiPath(rawPathAndQuery: String, selectedModel: String): String {
++        val target = selectedModel.trim().ifBlank { FREELLMAPI_AUTO_MODEL }
++        val qIndex = rawPathAndQuery.indexOf('?')
++        val path = if (qIndex >= 0) rawPathAndQuery.substring(0, qIndex) else rawPathAndQuery
++        val query = if (qIndex >= 0) rawPathAndQuery.substring(qIndex) else ""
++        val match = GEMINI_MODEL_PATH.matchEntire(path) ?: return rawPathAndQuery
++        val encodedModel = encodeGeminiModelForPath(target)
++        return "${match.groupValues[1]}$encodedModel${match.groupValues[3]}$query"
++    }
++
++    fun encodeGeminiModelForPath(model: String): String =
++        URLEncoder.encode(model.trim(), Charsets.UTF_8.name()).replace("+", "%20")
++
++    /**
++     * Rewrites the JSON `"model"` field for `/v1/messages` or `/v1/chat/completions`.
++     * When [useSmallModelForFastHints] is true and the incoming request targets a
++     * haiku/small/fast model alias, routes it to [smallModel] (`auto:fast` in auto modes).
++     */
++    fun rewriteJsonModel(
++        bodyBytes: ByteArray,
++        selectedModel: String,
++        smallModel: String = freeLlmSmallModel(selectedModel),
++        useSmallModelForFastHints: Boolean = false,
++    ): Pair<ByteArray, String> {
++        val targetDefault = selectedModel.trim().ifBlank { FREELLMAPI_AUTO_MODEL }
++        if (bodyBytes.isEmpty()) return bodyBytes to targetDefault
++        val json = runCatching { JSONObject(bodyBytes.decodeToString()) }.getOrNull()
++            ?: return bodyBytes to targetDefault
++        val requested = json.optString("model").lowercase(Locale.ROOT)
++        val chosen = if (
++            useSmallModelForFastHints &&
++            smallModel.isNotBlank() &&
++            (requested == smallModel.lowercase(Locale.ROOT) ||
++                "haiku" in requested || "small" in requested || "fast" in requested)
++        ) {
++            smallModel
++        } else {
++            targetDefault
++        }
++        json.put("model", chosen)
++        return json.toString().toByteArray(Charsets.UTF_8) to chosen
++    }
++
++    /** Decodes an HTTP/1.1 `Transfer-Encoding: chunked` body stream with a hard byte bound. */
++    fun readChunkedBody(input: BufferedInputStream, maxBytes: Int): ByteArray {
++        val out = ByteArrayOutputStream()
++        while (true) {
++            val sizeLine = readAsciiLine(input) ?: break
++            val sizeHex = sizeLine.substringBefore(';').trim()
++            val chunkSize = sizeHex.toIntOrNull(16) ?: break
++            if (chunkSize == 0) {
++                // Consume trailing headers up to the blank line.
++                while (true) {
++                    val trailer = readAsciiLine(input) ?: break
++                    if (trailer.isEmpty()) break
++                }
++                break
++            }
++            if (out.size() + chunkSize > maxBytes) {
++                throw IllegalStateException("Request body exceeds maximum size ($maxBytes bytes).")
++            }
++            var remaining = chunkSize
++            val buffer = ByteArray(minOf(chunkSize, 8192))
++            while (remaining > 0) {
++                val read = input.read(buffer, 0, minOf(buffer.size, remaining))
++                if (read < 0) break
++                out.write(buffer, 0, read)
++                remaining -= read
++            }
++            // Consume CRLF after each chunk payload.
++            readAsciiLine(input)
++        }
++        return out.toByteArray()
++    }
++
++    internal fun readAsciiLine(input: BufferedInputStream, maxLineBytes: Int = 16 * 1024): String? {
++        val bytes = ByteArrayOutputStream()
++        while (bytes.size() <= maxLineBytes) {
++            val value = input.read()
++            if (value < 0) return if (bytes.size() == 0) null else bytes.toByteArray().decodeToString()
++            if (value == '\n'.code) return bytes.toByteArray().decodeToString().trimEnd('\r')
++            bytes.write(value)
++        }
++        return null
++    }
++}
++
++/**
++ * Loopback-only HTTP proxy shared across Antigravity CLI, Claude Code, and DeepSeek Harness.
++ *
++ * Security & correctness guarantees:
++ * - Binds strictly to `127.0.0.1` on an ephemeral port.
++ * - Authenticates every incoming request with a per-session random [proxyToken] using
++ *   constant-time comparison so the real encrypted FreeLLMAPI key never enters guest env vars
++ *   and other Android apps cannot piggyback on the proxy.
++ * - Supports both `Content-Length` and `Transfer-Encoding: chunked` request bodies.
++ * - Rewrites target models for Gemini (`/v1beta/models/...`), Anthropic (`/v1/messages`),
++ *   and OpenAI (`/v1/chat/completions`) routes so `agy` never fails on unknown model names.
++ * - Streams SSE responses immediately with per-chunk flush for lowest TTFT.
++ * - Reports `X-Routed-Via`, `X-Fallback-Attempts`, and latency via [onRouted]. Never logs keys.
++ */
++internal class FreeLlmApiProxy(
++    private val upstreamBaseUrl: String,
++    private val upstreamApiKey: String,
++    private val selectedModel: () -> String,
++    private val onRouted: (RoutedResponseInfo) -> Unit = {},
++) : AutoCloseable {
++    private val running = AtomicBoolean(true)
++    private val server = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
++    val url: String = "http://127.0.0.1:${server.localPort}"
++    val token: String = generateSessionToken()
++
++    fun start(): FreeLlmApiProxy = apply {
++        Thread({ acceptLoop() }, "mh-freellmapi-proxy").apply {
++            isDaemon = true
++            start()
++        }
++    }
++
++    private fun acceptLoop() {
++        while (running.get()) {
++            runCatching { server.accept() }.getOrNull()?.let { socket ->
++                runCatching { socket.soTimeout = SOCKET_TIMEOUT_MS }
++                Thread({ socket.use(::handle) }, "mh-freellmapi-req").apply {
++                    isDaemon = true
++                    start()
++                }
++            }
++        }
++    }
++
++    private fun handle(socket: Socket) {
++        val input = BufferedInputStream(socket.getInputStream())
++        val output = BufferedOutputStream(socket.getOutputStream())
++        val requestLine = FreeLlmRequestRewriter.readAsciiLine(input) ?: return
++        val parts = requestLine.split(' ')
++        val method = parts.getOrNull(0).orEmpty().uppercase(Locale.ROOT)
++        val rawTarget = parts.getOrNull(1).orEmpty()
++        if (method.isBlank() || !rawTarget.startsWith('/')) {
++            writeError(output, 400, "Invalid HTTP request line")
++            return
++        }
++        val headers = linkedMapOf<String, String>()
++        while (true) {
++            val line = FreeLlmRequestRewriter.readAsciiLine(input) ?: return
++            if (line.isEmpty()) break
++            val split = line.indexOf(':')
++            if (split > 0) {
++                headers[line.substring(0, split).trim().lowercase(Locale.ROOT)] = line.substring(split + 1).trim()
++            }
++        }
++        if (!isAuthorized(headers, rawTarget)) {
++            writeError(output, 401, "Missing or invalid proxy session token")
++            return
++        }
++
++        val bodyBytes = runCatching { readRequestBody(input, headers) }.getOrElse { error ->
++            writeError(output, 413, error.message ?: "Request body rejected")
++            return
++        }
++
++        val targetModel = selectedModel().trim().ifBlank { FREELLMAPI_AUTO_MODEL }
++        val smallModel = freeLlmSmallModel(targetModel)
++        val rawPath = rawTarget.substringBefore('?')
++        val query = if ('?' in rawTarget) rawTarget.substring(rawTarget.indexOf('?')) else ""
++
++        // Strip any client-supplied key query parameter before forwarding upstream.
++        val cleanedQuery = stripKeyQueryParam(query)
++        val normalizedPath = when {
++            rawPath == "/messages" -> "/v1/messages"
++            rawPath == "/messages/count_tokens" -> "/v1/messages/count_tokens"
++            rawPath == "/chat/completions" -> "/v1/chat/completions"
++            rawPath == "/models" -> "/v1/models"
++            else -> rawPath
++        }
++
++        val upstreamPathAndQuery: String
++        val forwardBody: ByteArray
++        val requestedModelForLog: String
++        when {
++            normalizedPath.startsWith("/v1beta/models/") -> {
++                upstreamPathAndQuery = FreeLlmRequestRewriter.rewriteGeminiPath("$normalizedPath$cleanedQuery", targetModel)
++                forwardBody = bodyBytes
++                requestedModelForLog = targetModel
++            }
++            method == "POST" && normalizedPath.endsWith("/messages") -> {
++                upstreamPathAndQuery = "$normalizedPath$cleanedQuery"
++                val rewritten = FreeLlmRequestRewriter.rewriteJsonModel(
++                    bodyBytes = bodyBytes,
++                    selectedModel = targetModel,
++                    smallModel = smallModel,
++                    useSmallModelForFastHints = true,
++                )
++                forwardBody = rewritten.first
++                requestedModelForLog = rewritten.second
++            }
++            method == "POST" && normalizedPath.endsWith("/chat/completions") -> {
++                upstreamPathAndQuery = "$normalizedPath$cleanedQuery"
++                val rewritten = FreeLlmRequestRewriter.rewriteJsonModel(
++                    bodyBytes = bodyBytes,
++                    selectedModel = targetModel,
++                    smallModel = smallModel,
++                    useSmallModelForFastHints = false,
++                )
++                forwardBody = rewritten.first
++                requestedModelForLog = rewritten.second
++            }
++            else -> {
++                upstreamPathAndQuery = "$normalizedPath$cleanedQuery"
++                forwardBody = bodyBytes
++                requestedModelForLog = targetModel
++            }
++        }
++
++        val upstreamUrl = normalizeFreeLlmBaseUrl(upstreamBaseUrl) + upstreamPathAndQuery
++        val startedNs = System.nanoTime()
++        runCatching {
++            val connection = (URL(upstreamUrl).openConnection() as HttpURLConnection).apply {
++                requestMethod = method
++                connectTimeout = CONNECT_TIMEOUT_MS
++                readTimeout = READ_TIMEOUT_MS
++                setRequestProperty("Accept", headers["accept"] ?: "*/*")
++                headers["content-type"]?.let { setRequestProperty("Content-Type", it) }
++                setRequestProperty("Authorization", "Bearer $upstreamApiKey")
++                setRequestProperty("x-api-key", upstreamApiKey)
++                setRequestProperty("x-goog-api-key", upstreamApiKey)
++                headers["anthropic-version"]?.let { setRequestProperty("anthropic-version", it) }
++                headers["anthropic-beta"]?.let { setRequestProperty("anthropic-beta", it) }
++                if (method in setOf("POST", "PUT", "PATCH") && forwardBody.isNotEmpty()) {
++                    doOutput = true
++                    setFixedLengthStreamingMode(forwardBody.size)
++                }
++            }
++            try {
++                if (method in setOf("POST", "PUT", "PATCH") && forwardBody.isNotEmpty()) {
++                    connection.outputStream.use { it.write(forwardBody) }
++                }
++                val statusCode = connection.responseCode
++                val durationMs = ((System.nanoTime() - startedNs) / 1_000_000L).coerceAtLeast(0L)
++                val routedVia = connection.getHeaderField("X-Routed-Via")
++                    ?: connection.getHeaderField("x-routed-via")
++                    ?: ""
++                val fallbackAttempts = (
++                    connection.getHeaderField("X-Fallback-Attempts")
++                        ?: connection.getHeaderField("x-fallback-attempts")
++                    )?.trim()?.toIntOrNull() ?: 0
++                if (routedVia.isNotBlank() || statusCode in 200..299) {
++                    val label = routedVia.ifBlank { requestedModelForLog }
++                    if (normalizedPath != "/v1/models" && !normalizedPath.endsWith("/count_tokens")) {
++                        runCatching {
++                            onRouted(
++                                RoutedResponseInfo(
++                                    routedVia = label,
++                                    requestedModel = requestedModelForLog,
++                                    fallbackAttempts = fallbackAttempts,
++                                    durationMs = durationMs,
++                                    statusCode = statusCode,
++                                    endpoint = normalizedPath,
++                                ),
++                            )
++                        }
++                    }
++                }
++                val contentType = connection.contentType ?: "application/json"
++                val responseReason = if (statusCode in 200..299) "OK" else "Error"
++                val responseHeader = buildString {
++                    append("HTTP/1.1 ").append(statusCode).append(' ').append(responseReason).append("\r\n")
++                    append("Content-Type: ").append(contentType).append("\r\n")
++                    if (routedVia.isNotBlank()) append("X-Routed-Via: ").append(routedVia).append("\r\n")
++                    if (fallbackAttempts > 0) append("X-Fallback-Attempts: ").append(fallbackAttempts).append("\r\n")
++                    append("Cache-Control: no-cache\r\n")
++                    append("Connection: close\r\n\r\n")
++                }
++                output.write(responseHeader.toByteArray(Charsets.UTF_8))
++                val stream = if (statusCode in 200..299) connection.inputStream else connection.errorStream
++                if (stream != null) {
++                    stream.use { upstream ->
++                        val buffer = ByteArray(4096)
++                        while (true) {
++                            val count = upstream.read(buffer)
++                            if (count <= 0) break
++                            output.write(buffer, 0, count)
++                            output.flush()
++                        }
++                    }
++                }
++                output.flush()
++            } finally {
++                connection.disconnect()
++            }
++        }.onFailure { error ->
++            val safeMsg = redactSecrets(error.message.orEmpty()).ifBlank { "Upstream FreeLLMAPI request failed" }
++            writeError(output, 502, safeMsg)
++        }
++    }
++
++    private fun readRequestBody(input: BufferedInputStream, headers: Map<String, String>): ByteArray {
++        val transferEncoding = headers["transfer-encoding"].orEmpty().lowercase(Locale.ROOT)
++        if ("chunked" in transferEncoding) {
++            return FreeLlmRequestRewriter.readChunkedBody(input, MAX_REQUEST_BYTES)
++        }
++        val length = headers["content-length"]?.toIntOrNull() ?: 0
++        if (length !in 0..MAX_REQUEST_BYTES) {
++            throw IllegalStateException("Request body exceeds maximum size ($MAX_REQUEST_BYTES bytes).")
++        }
++        val body = ByteArray(length)
++        var offset = 0
++        while (offset < length) {
++            val count = input.read(body, offset, length - offset)
++            if (count < 0) break
++            offset += count
++        }
++        return body
++    }
++
++    private fun isAuthorized(headers: Map<String, String>, rawTarget: String): Boolean {
++        val candidate = headers["x-goog-api-key"]
++            ?: headers["x-api-key"]
++            ?: headers["authorization"]?.let { value ->
++                when {
++                    value.startsWith("Bearer ", ignoreCase = true) -> value.substring(7).trim()
++                    else -> value.trim()
++                }
++            }
++            ?: extractQueryParam(rawTarget, "key")
++            ?: return false
++        return MessageDigest.isEqual(candidate.toByteArray(Charsets.UTF_8), token.toByteArray(Charsets.UTF_8))
++    }
++
++    private fun extractQueryParam(rawTarget: String, name: String): String? {
++        val query = rawTarget.substringAfter('?', "")
++        if (query.isEmpty()) return null
++        return query.split('&')
++            .firstOrNull { it.startsWith("$name=") }
++            ?.substringAfter('=')
++            ?.takeIf(String::isNotBlank)
++    }
++
++    private fun stripKeyQueryParam(query: String): String {
++        if (!query.startsWith('?') || query.length <= 1) return query
++        val kept = query.substring(1).split('&').filterNot { it.startsWith("key=") || it.isBlank() }
++        return if (kept.isEmpty()) "" else "?" + kept.joinToString("&")
++    }
++
++    private fun writeError(output: BufferedOutputStream, code: Int, message: String) {
++        val safe = redactSecrets(message)
++        val payload = JSONObject()
++            .put("error", JSONObject().put("message", safe).put("code", code))
++            .toString()
++            .toByteArray(Charsets.UTF_8)
++        val header = "HTTP/1.1 $code Error\r\nContent-Type: application/json\r\nContent-Length: ${payload.size}\r\nConnection: close\r\n\r\n"
++        output.write(header.toByteArray(Charsets.UTF_8))
++        output.write(payload)
++        output.flush()
++    }
++
++    override fun close() {
++        running.set(false)
++        runCatching { server.close() }
++    }
++
++    private companion object {
++        const val CONNECT_TIMEOUT_MS = 10_000
++        const val READ_TIMEOUT_MS = 180_000
++        const val SOCKET_TIMEOUT_MS = 240_000
++        const val MAX_REQUEST_BYTES = 16 * 1024 * 1024
++
++        fun generateSessionToken(): String {
++            val bytes = ByteArray(24)
++            SecureRandom().nextBytes(bytes)
++            return "mh-proxy-" + Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
++        }
++    }
++}
+diff --git a/app/src/main/java/com/jarves/mh/runtime/RuntimeBridge.kt b/app/src/main/java/com/jarves/mh/runtime/RuntimeBridge.kt
+index 01e41ed..8e8f535 100644
+--- a/app/src/main/java/com/jarves/mh/runtime/RuntimeBridge.kt
++++ b/app/src/main/java/com/jarves/mh/runtime/RuntimeBridge.kt
+@@ -50,7 +50,12 @@ internal fun localServerPlaceholderKey(profile: ProviderProfile): String =
+     if (profile.kind == com.jarves.mh.model.ProviderKind.CUSTOM) "no-key-required" else ""
+ 
+ object RuntimeLaunchConfigBuilder {
+-    fun build(profile: ProviderProfile, authToken: String? = null, localGatewayUrl: String? = null): RuntimeLaunchConfig {
++    fun build(
++        profile: ProviderProfile,
++        authToken: String? = null,
++        localGatewayUrl: String? = null,
++        smallModel: String? = null,
++    ): RuntimeLaunchConfig {
+         val environment = linkedMapOf(
+             "DISABLE_AUTOUPDATER" to "1",
+             // Skip telemetry, error reporting and other background network calls. Each one costs
+@@ -96,12 +101,14 @@ object RuntimeLaunchConfigBuilder {
+             environment["ANTHROPIC_CUSTOM_HEADERS"] = headers.entries.joinToString("\n") { (name, value) -> "$name: $value" }
+         }
+         val runtimeModel = environment["ANTHROPIC_MODEL"] ?: profile.model
++        val resolvedSmallModel = smallModel?.trim()?.takeIf(String::isNotEmpty) ?: runtimeModel
+         if (profile.kind.protocol != com.jarves.mh.model.ProviderProtocol.CLAUDE_LOGIN) {
+             environment["ANTHROPIC_DEFAULT_OPUS_MODEL"] = runtimeModel
+             environment["ANTHROPIC_DEFAULT_SONNET_MODEL"] = runtimeModel
+-            environment["ANTHROPIC_DEFAULT_HAIKU_MODEL"] = runtimeModel
+-            environment["ANTHROPIC_SMALL_MODEL"] = runtimeModel
+-            environment["ANTHROPIC_FAST_MODEL"] = runtimeModel
++            environment["ANTHROPIC_DEFAULT_HAIKU_MODEL"] = resolvedSmallModel
++            environment["ANTHROPIC_SMALL_MODEL"] = resolvedSmallModel
++            environment["ANTHROPIC_SMALL_FAST_MODEL"] = resolvedSmallModel
++            environment["ANTHROPIC_FAST_MODEL"] = resolvedSmallModel
+             environment["CLAUDE_CODE_SUBAGENT_MODEL"] = runtimeModel
+             environment["CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"] = "1"
+             environment["CLAUDE_CODE_DISABLE_TOKEN_COUNTING"] = "1"
 diff --git a/app/src/main/java/com/jarves/mh/runtime/RuntimeExecutionService.kt b/app/src/main/java/com/jarves/mh/runtime/RuntimeExecutionService.kt
 index c87d6bd..6a72cf0 100644
 --- a/app/src/main/java/com/jarves/mh/runtime/RuntimeExecutionService.kt
@@ -484,7 +1680,7 @@ index b3a4d7a..26d23cc 100644
          const val EXTRA_AGENT = "selected_agent"
          private const val CHANNEL_ID = "runtime-setup"
 diff --git a/app/src/main/java/com/jarves/mh/ui/AgentScreen.kt b/app/src/main/java/com/jarves/mh/ui/AgentScreen.kt
-index 41d2161..83bd39b 100644
+index 41d2161..622ba00 100644
 --- a/app/src/main/java/com/jarves/mh/ui/AgentScreen.kt
 +++ b/app/src/main/java/com/jarves/mh/ui/AgentScreen.kt
 @@ -187,6 +187,7 @@ internal fun formatAntigravityModelTier(id: String): String {
@@ -495,181 +1691,731 @@ index 41d2161..83bd39b 100644
          id.contains("3.8") -> stringResource(R.string.agent_recommended)
          id.contains("3.6") -> stringResource(R.string.st_tier_stable)
          else -> ""
-@@ -225,6 +226,8 @@ fun AgentScreen(
+@@ -225,6 +226,11 @@ fun AgentScreen(
      onRefreshAntigravityModels: () -> Unit = {},
      onSetAntigravityModel: (String) -> Unit = {},
      onSetAntigravityEffort: (String) -> Unit = {},
 +    onSaveAntigravityApiKey: (String, String) -> Unit = { _, _ -> },
 +    onClearAntigravityApiKey: () -> Unit = {},
++    onRefreshFreeLlmModels: () -> Unit = {},
++    onSetFreeLlmModel: (String) -> Unit = {},
++    onSetFreeLlmEnabledForAgent: (AgentKind, Boolean) -> Unit = { _, _ -> },
      onOpenMcpServers: () -> Unit = {},
  ) {
      val scope = rememberCoroutineScope()
-@@ -285,8 +288,10 @@ fun AgentScreen(
+@@ -267,8 +273,11 @@ fun AgentScreen(
+     // Antigravity model sheet state
+     var showAntigravityModelSheet by rememberSaveable { mutableStateOf(false) }
+     var antigravitySearch by rememberSaveable { mutableStateOf("") }
++    var showFreeLlmModelSheet by rememberSaveable { mutableStateOf(false) }
++    var freeLlmSearch by rememberSaveable { mutableStateOf("") }
+     var antigravityCode by rememberSaveable { mutableStateOf("") }
+     var viewedAgent by rememberSaveable { mutableStateOf(state.agentKind) }
++    val freeLlmActiveForAgent = state.antigravityApiKeyConfigured && state.agentKind in state.freeLlmEnabledAgents
+ 
+     val orderedAgents = remember(state.primaryAgentKind) {
+         listOf(state.primaryAgentKind) + AgentKind.entries.filterNot { it == state.primaryAgentKind }
+@@ -277,6 +286,7 @@ fun AgentScreen(
+ 
+     val providerSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+     val antigravitySheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
++    val freeLlmSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+ 
+     val filteredModels = remember(models, modelSearch) {
+         val q = modelSearch.trim()
+@@ -285,8 +295,17 @@ fun AgentScreen(
          }
      }
  
--    val antigravityModelList = remember(state.antigravityModels) {
++    val freeLlmPickerItems = remember(state.freeLlmModels, freeLlmSearch) {
++        val all = com.jarves.mh.runtime.FREELLMAPI_ROUTING_PRESETS + state.freeLlmModels
++        val q = freeLlmSearch.trim()
++        if (q.isBlank()) all else all.filter {
++            it.id.contains(q, true) || it.displayName.contains(q, true) || it.provider.contains(q, true)
++        }
++    }
++
+     val antigravityModelList = remember(state.antigravityModels) {
 -        if (state.antigravityModels.isNotEmpty()) state.antigravityModels
-+    val antigravityModelList = remember(state.antigravityModels, state.antigravityApiKeyConfigured) {
 +        val usableModels = state.antigravityModels.filterNot(::isBareAntigravityEffortModel)
 +        if (usableModels.isNotEmpty()) usableModels
-+        else if (state.antigravityApiKeyConfigured) com.jarves.mh.runtime.ANTIGRAVITY_API_KEY_FALLBACK_MODELS
          else listOf(
              "gemini-3.8-flash-high",
              "gemini-3.8-flash-medium",
-@@ -374,7 +379,7 @@ fun AgentScreen(
+@@ -374,10 +393,20 @@ fun AgentScreen(
      val (dot, label, pillBg) = if (isAntigravity) {
          when {
              antigravityTesting -> Triple(PocketOrange, stringResource(R.string.agent_status_testing), PocketOrange.copy(alpha = 0.13f))
 -            state.antigravityAuth.status != AntigravityAuthStatus.SIGNED_IN || antigravityHelloFailed ->
-+            !(state.antigravityApiKeyConfigured || state.antigravityAuth.status == AntigravityAuthStatus.SIGNED_IN) || antigravityHelloFailed ->
++            !(freeLlmActiveForAgent || state.antigravityAuth.status == AntigravityAuthStatus.SIGNED_IN) || antigravityHelloFailed ->
                  Triple(MaterialTheme.colorScheme.error, stringResource(R.string.agent_status_attention), MaterialTheme.colorScheme.error.copy(alpha = 0.12f))
              else -> Triple(Color(0xFF58C9A3), stringResource(R.string.agent_status_online), Color(0xFF58C9A3).copy(alpha = 0.13f))
          }
-@@ -1036,6 +1041,8 @@ fun AgentScreen(
-                         onRefreshModels = onRefreshAntigravityModels,
-                         onOpenModelSheet = { showAntigravityModelSheet = true },
-                         onSetEffort = onSetAntigravityEffort,
-+                        onSaveApiKey = onSaveAntigravityApiKey,
-+                        onClearApiKey = onClearAntigravityApiKey,
-                         onTest = onPing,
-                     )
++    } else if (freeLlmActiveForAgent) {
++        when (state.apiPingStatus) {
++            ApiPingStatus.FAILED -> Triple(MaterialTheme.colorScheme.error, stringResource(R.string.agent_status_attention), MaterialTheme.colorScheme.error.copy(alpha = 0.12f))
++            ApiPingStatus.PINGING -> Triple(PocketOrange, stringResource(R.string.agent_status_testing), PocketOrange.copy(alpha = 0.13f))
++            else -> if (state.freeLlmModelsError != null) {
++                Triple(MaterialTheme.colorScheme.error, stringResource(R.string.agent_status_attention), MaterialTheme.colorScheme.error.copy(alpha = 0.12f))
++            } else {
++                Triple(Color(0xFF58C9A3), stringResource(R.string.agent_status_online), Color(0xFF58C9A3).copy(alpha = 0.13f))
++            }
++        }
+     } else {
+         when (state.apiPingStatus) {
+             ApiPingStatus.OK -> Triple(Color(0xFF58C9A3), stringResource(R.string.agent_status_online), Color(0xFF58C9A3).copy(alpha = 0.13f))
+@@ -387,6 +416,166 @@ fun AgentScreen(
+         }
+     }
+ 
++    // ── Shared FreeLLMAPI Model Modal Bottom Sheet ──
++    if (showFreeLlmModelSheet) {
++        ModalBottomSheet(
++            onDismissRequest = { showFreeLlmModelSheet = false },
++            sheetState = freeLlmSheetState,
++            containerColor = MaterialTheme.colorScheme.surface,
++        ) {
++            Column(
++                Modifier
++                    .fillMaxWidth()
++                    .fillMaxHeight(0.84f)
++                    .padding(horizontal = 20.dp),
++            ) {
++                Row(verticalAlignment = Alignment.CenterVertically) {
++                    Column(Modifier.weight(1f)) {
++                        Text("Select FreeLLMAPI Model", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
++                        val countLabel = buildString {
++                            if (state.freeLlmModels.isNotEmpty()) {
++                                append("${state.freeLlmModels.size} tool-capable")
++                                if (state.freeLlmModelsRawCount > state.freeLlmModels.size) {
++                                    append(" of ${state.freeLlmModelsRawCount}")
++                                }
++                                append(" · +4 presets")
++                            } else {
++                                append("4 routing presets · 0 loaded models")
++                            }
++                        }
++                        Text(countLabel, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
++                    }
++                    IconButton(onClick = onRefreshFreeLlmModels, enabled = !state.freeLlmModelsLoading) {
++                        if (state.freeLlmModelsLoading) {
++                            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = PocketOrange)
++                        } else {
++                            Icon(Icons.Default.Refresh, stringResource(R.string.provider_refresh_models))
++                        }
++                    }
++                }
++                Spacer(Modifier.height(10.dp))
++                OutlinedTextField(
++                    value = freeLlmSearch,
++                    onValueChange = { freeLlmSearch = it },
++                    leadingIcon = { Icon(Icons.Default.Search, null) },
++                    placeholder = { Text("Search model, id, or provider") },
++                    singleLine = true,
++                    modifier = Modifier.fillMaxWidth(),
++                    shape = RoundedCornerShape(14.dp),
++                )
++                Spacer(Modifier.height(10.dp))
++                state.freeLlmModelsError?.let { errorText ->
++                    Surface(
++                        shape = RoundedCornerShape(12.dp),
++                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f),
++                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
++                        modifier = Modifier.fillMaxWidth(),
++                    ) {
++                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.Top) {
++                            Icon(Icons.Default.Warning, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
++                            Spacer(Modifier.width(8.dp))
++                            Text(errorText, fontSize = 11.sp, lineHeight = 15.sp, color = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.weight(1f))
++                        }
++                    }
++                    Spacer(Modifier.height(10.dp))
++                }
++                if (state.freeLlmModelsFilteredOutCount > 0) {
++                    Text(
++                        "Filtered out ${state.freeLlmModelsFilteredOutCount} non-tool model(s) for agent tasks.",
++                        fontSize = 11.sp,
++                        color = MaterialTheme.colorScheme.onSurfaceVariant,
++                        modifier = Modifier.padding(bottom = 8.dp),
++                    )
++                }
++                if (freeLlmPickerItems.isEmpty()) {
++                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
++                        Text(stringResource(R.string.st_no_matching_models_found), color = MaterialTheme.colorScheme.onSurfaceVariant)
++                    }
++                } else {
++                    LazyColumn(
++                        Modifier.weight(1f),
++                        contentPadding = PaddingValues(bottom = 24.dp),
++                        verticalArrangement = Arrangement.spacedBy(8.dp),
++                    ) {
++                        items(freeLlmPickerItems, key = { it.id }) { item ->
++                            val isSelected = state.freeLlmSelectedModel == item.id
++                            Surface(
++                                shape = RoundedCornerShape(14.dp),
++                                color = if (isSelected) PocketOrange.copy(alpha = 0.10f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f),
++                                border = BorderStroke(
++                                    1.dp,
++                                    if (isSelected) PocketOrange.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
++                                ),
++                                modifier = Modifier
++                                    .fillMaxWidth()
++                                    .clickable {
++                                        onSetFreeLlmModel(item.id)
++                                        showFreeLlmModelSheet = false
++                                    },
++                            ) {
++                                Row(
++                                    Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
++                                    verticalAlignment = Alignment.CenterVertically,
++                                ) {
++                                    Column(Modifier.weight(1f)) {
++                                        Row(verticalAlignment = Alignment.CenterVertically) {
++                                            Text(
++                                                item.displayName,
++                                                fontWeight = FontWeight.SemiBold,
++                                                fontSize = 14.sp,
++                                                color = if (isSelected) PocketOrange else MaterialTheme.colorScheme.onSurface,
++                                                maxLines = 1,
++                                                overflow = TextOverflow.Ellipsis,
++                                                modifier = Modifier.weight(1f, fill = false),
++                                            )
++                                            Spacer(Modifier.width(6.dp))
++                                            val badge = when {
++                                                item.isPreset -> "Router"
++                                                item.supportsTools == true -> "Tools"
++                                                else -> ""
++                                            }
++                                            if (badge.isNotEmpty()) {
++                                                Surface(
++                                                    color = if (isSelected) PocketOrange.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant,
++                                                    shape = RoundedCornerShape(4.dp),
++                                                ) {
++                                                    Text(
++                                                        badge,
++                                                        fontSize = 9.sp,
++                                                        fontWeight = FontWeight.Bold,
++                                                        color = if (isSelected) PocketOrange else MaterialTheme.colorScheme.onSurfaceVariant,
++                                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
++                                                    )
++                                                }
++                                            }
++                                            item.contextWindow?.takeIf { it > 0 }?.let { ctx ->
++                                                Spacer(Modifier.width(4.dp))
++                                                Text(
++                                                    if (ctx >= 1000) "${ctx / 1000}k" else "$ctx",
++                                                    fontSize = 10.sp,
++                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
++                                                )
++                                            }
++                                        }
++                                        Text(
++                                            if (item.isPreset) item.subtitle else listOf(item.id, item.provider.takeIf { it.isNotBlank() && !item.id.startsWith("$it/") }).filterNotNull().joinToString(" · "),
++                                            fontSize = 11.sp,
++                                            fontFamily = if (item.isPreset) FontFamily.Default else FontFamily.Monospace,
++                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
++                                            maxLines = 1,
++                                            overflow = TextOverflow.Ellipsis,
++                                        )
++                                    }
++                                    AgentSelectionDot(selected = isSelected)
++                                }
++                            }
++                        }
++                    }
++                }
++            }
++        }
++    }
++
+     // ── Antigravity Model Modal Bottom Sheet ──
+     if (showAntigravityModelSheet) {
+         ModalBottomSheet(
+@@ -819,10 +1008,10 @@ fun AgentScreen(
+                         Column {
+                             Text(stringResource(R.string.agent_screen_title), fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                             Text(
+-                                if (isAntigravity) {
+-                                    "Antigravity · ${formatAntigravityModelName(state.antigravityModel)}"
+-                                } else {
+-                                    "${state.agentKind.localizedTitle()} · ${model.ifBlank { selectedKind.localizedTitle() }}"
++                                when {
++                                    freeLlmActiveForAgent -> "${state.agentKind.localizedTitle()} · ${com.jarves.mh.runtime.freeLlmModelDisplayName(state.freeLlmSelectedModel, state.freeLlmModels)}"
++                                    isAntigravity -> "Antigravity · ${formatAntigravityModelName(state.antigravityModel)}"
++                                    else -> "${state.agentKind.localizedTitle()} · ${model.ifBlank { selectedKind.localizedTitle() }}"
+                                 },
+                                 fontSize = 11.sp,
+                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+@@ -1021,25 +1210,38 @@ fun AgentScreen(
+                 }
+             }
+ 
+-            // ── 2. Primary Configuration Card (Antigravity OR Provider) ──
++            // ── 2. Primary Configuration Card (Shared FreeLLMAPI + Agent-specific sign-in/provider) ──
+             item {
+                 if (!viewedAgentInstalled || viewedAgent != state.agentKind) {
+                     // Installation/selection guidance is shown directly below the tabs.
+-                } else if (state.agentKind == AgentKind.ANTIGRAVITY) {
+-                    AgentAntigravityCard(
+-                        state = state,
+-                        code = antigravityCode,
+-                        onCode = { antigravityCode = it },
+-                        onStartLogin = onStartAntigravityLogin,
+-                        onSubmitCode = { onSubmitAntigravityCode(antigravityCode); antigravityCode = "" },
+-                        onLogout = onLogoutAntigravity,
+-                        onRefreshModels = onRefreshAntigravityModels,
+-                        onOpenModelSheet = { showAntigravityModelSheet = true },
+-                        onSetEffort = onSetAntigravityEffort,
+-                        onTest = onPing,
+-                    )
                  } else {
-@@ -1253,10 +1260,16 @@ private fun AgentAntigravityCard(
-     onRefreshModels: () -> Unit,
-     onOpenModelSheet: () -> Unit,
-     onSetEffort: (String) -> Unit,
+-                    AgentProviderCard(
++                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
++                        FreeLlmConnectionCard(
++                            state = state,
++                            agent = state.agentKind,
++                            onSaveApiKey = onSaveAntigravityApiKey,
++                            onClearApiKey = onClearAntigravityApiKey,
++                            onToggleForAgent = { enabled -> onSetFreeLlmEnabledForAgent(state.agentKind, enabled) },
++                            onRefreshModels = onRefreshFreeLlmModels,
++                            onOpenModelSheet = { showFreeLlmModelSheet = true },
++                            onTest = onPing,
++                        )
++                        if (state.agentKind == AgentKind.ANTIGRAVITY) {
++                            AgentAntigravityCard(
++                                state = state,
++                                code = antigravityCode,
++                                onCode = { antigravityCode = it },
++                                onStartLogin = onStartAntigravityLogin,
++                                onSubmitCode = { onSubmitAntigravityCode(antigravityCode); antigravityCode = "" },
++                                onLogout = onLogoutAntigravity,
++                                onRefreshModels = onRefreshAntigravityModels,
++                                onOpenModelSheet = { showAntigravityModelSheet = true },
++                                onSetEffort = onSetAntigravityEffort,
++                                onTest = onPing,
++                                freeLlmActive = freeLlmActiveForAgent,
++                            )
++                        } else {
++                            AgentProviderCard(
+                         onTest = onPing,
+                         state = state,
+                         selectedKind = selectedKind,
+@@ -1198,6 +1400,8 @@ fun AgentScreen(
+                             }
+                         },
+                     )
++                        }
++                    }
+                 }
+             }
+ 
+@@ -1240,123 +1444,428 @@ fun AgentScreen(
+ }
+ 
+ /**
+- * Modern Antigravity Configuration Bento Card.
++ * Global FreeLLMAPI configuration card shared across Antigravity, Claude Code, and DeepSeek.
++ * Stores one URL and one Keystore-encrypted unified key, loads tool-capable models from
++ * `GET /v1/models?available=true`, and shows routing presets plus the last model that answered.
+  */
+ @Composable
+-private fun AgentAntigravityCard(
++private fun FreeLlmConnectionCard(
+     state: AppUiState,
+-    code: String,
+-    onCode: (String) -> Unit,
+-    onStartLogin: () -> Unit,
+-    onSubmitCode: () -> Unit,
+-    onLogout: () -> Unit,
++    agent: AgentKind,
 +    onSaveApiKey: (String, String) -> Unit,
 +    onClearApiKey: () -> Unit,
++    onToggleForAgent: (Boolean) -> Unit,
+     onRefreshModels: () -> Unit,
+     onOpenModelSheet: () -> Unit,
+-    onSetEffort: (String) -> Unit,
      onTest: () -> Unit,
  ) {
-     val clipboard = LocalClipboardManager.current
-     val auth = state.antigravityAuth
-+    val apiKeyMode = state.antigravityApiKeyConfigured
-+    val isReady = apiKeyMode || auth.status == AntigravityAuthStatus.SIGNED_IN
+-    val clipboard = LocalClipboardManager.current
+-    val auth = state.antigravityAuth
++    val configured = state.antigravityApiKeyConfigured
++    val enabledForAgent = agent in state.freeLlmEnabledAgents
++    val active = configured && enabledForAgent
 +    var apiKeyInput by rememberSaveable { mutableStateOf("") }
 +    var baseUrlInput by rememberSaveable(state.antigravityBaseUrl) { mutableStateOf(state.antigravityBaseUrl) }
++    var credentialsExpanded by rememberSaveable(configured) { mutableStateOf(!configured) }
  
      Surface(
          color = MaterialTheme.colorScheme.surface,
-@@ -1268,95 +1281,169 @@ private fun AgentAntigravityCard(
+         shape = RoundedCornerShape(20.dp),
+-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
++        border = BorderStroke(
++            1.dp,
++            if (active) PocketOrange.copy(alpha = 0.45f)
++            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
++        ),
+         modifier = Modifier.fillMaxWidth(),
+     ) {
+         Column(
              Modifier.padding(16.dp),
-             verticalArrangement = Arrangement.spacedBy(14.dp),
+-            verticalArrangement = Arrangement.spacedBy(14.dp),
++            verticalArrangement = Arrangement.spacedBy(12.dp),
          ) {
 -            Text(stringResource(R.string.st_google_account), fontSize = 20.sp, fontWeight = FontWeight.Bold)
 -            // Google Account Row
-+            // Minimal FreeLLMAPI (Gemini API-key mode) configuration
-+            Text("Antigravity via FreeLLMAPI", fontSize = 18.sp, fontWeight = FontWeight.Bold)
-+            Text(
-+                if (apiKeyMode) {
-+                    "API-key mode active (${state.antigravityBaseUrl}) — no Google sign-in required"
-+                } else {
-+                    "Paste your local FreeLLMAPI unified key to run Antigravity without Google sign-in."
-+                },
-+                fontSize = 12.sp,
-+                color = if (apiKeyMode) Color(0xFF2E9D72) else MaterialTheme.colorScheme.onSurfaceVariant,
-+            )
-+            OutlinedTextField(
-+                value = apiKeyInput,
-+                onValueChange = { apiKeyInput = it },
-+                label = { Text(if (apiKeyMode) "Replace FreeLLMAPI key (stored encrypted)" else "FreeLLMAPI unified key") },
-+                placeholder = { Text("freellmapi-…") },
-+                singleLine = true,
-+                visualTransformation = PasswordVisualTransformation(),
-+                modifier = Modifier.fillMaxWidth(),
-+                shape = RoundedCornerShape(12.dp),
-+            )
-+            OutlinedTextField(
-+                value = baseUrlInput,
-+                onValueChange = { baseUrlInput = it },
-+                label = { Text("FreeLLMAPI base URL (no /v1beta)") },
-+                placeholder = { Text(com.jarves.mh.runtime.DEFAULT_FREELLMAPI_BASE_URL) },
-+                supportingText = {
-+                    val local = baseUrlInput.isBlank() ||
-+                        com.jarves.mh.runtime.isLocalGeminiBaseUrl(baseUrlInput)
-+                    Text(
-+                        if (local) {
-+                            "Keep this on 127.0.0.1 — FreeLLMAPI holds your provider keys. Start it in Termux before sending a task."
-+                        } else {
-+                            "Warning: this is not on this phone. Your unified key will be sent to that address."
-+                        },
-+                        color = if (local) MaterialTheme.colorScheme.onSurfaceVariant
-+                        else MaterialTheme.colorScheme.error,
-+                    )
-+                },
-+                singleLine = true,
-+                modifier = Modifier.fillMaxWidth(),
-+                shape = RoundedCornerShape(12.dp),
-+            )
-             Row(
-                 modifier = Modifier.fillMaxWidth(),
+-            Row(
+-                modifier = Modifier.fillMaxWidth(),
 -                verticalAlignment = Alignment.CenterVertically,
-+                horizontalArrangement = Arrangement.spacedBy(8.dp),
-             ) {
+-            ) {
 -                Box(
 -                    modifier = Modifier
 -                        .size(34.dp)
 -                        .background(Color(0xFF34A853).copy(alpha = 0.14f), RoundedCornerShape(10.dp))
 -                        .border(1.dp, Color(0xFF34A853).copy(alpha = 0.3f), RoundedCornerShape(10.dp)),
 -                    contentAlignment = Alignment.Center,
-+                Button(
-+                    onClick = {
-+                        onSaveApiKey(apiKeyInput, baseUrlInput)
-+                        apiKeyInput = ""
-+                    },
-+                    enabled = apiKeyInput.isNotBlank() || baseUrlInput.isNotBlank(),
-+                    modifier = Modifier.weight(1f),
-+                    shape = RoundedCornerShape(12.dp),
-                 ) {
+-                ) {
 -                    Text("G", color = Color(0xFF34A853), fontWeight = FontWeight.Bold, fontSize = 15.sp)
 -                }
 -                Spacer(Modifier.width(10.dp))
--                Column(Modifier.weight(1f)) {
++            Row(verticalAlignment = Alignment.CenterVertically) {
+                 Column(Modifier.weight(1f)) {
 -                    val email = auth.accountEmail
--                    Text(
++                    Text("FreeLLMAPI (Shared Pool)", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                     Text(
 -                        email ?: if (auth.status == AntigravityAuthStatus.SIGNED_IN) stringResource(R.string.st_connected) else stringResource(R.string.st_not_signed_in),
 -                        fontWeight = FontWeight.SemiBold,
 -                        fontSize = 13.sp,
 -                        color = MaterialTheme.colorScheme.onSurface,
 -                        maxLines = 1,
 -                        overflow = TextOverflow.Ellipsis,
--                    )
++                        when {
++                            active -> "Active for ${agent.localizedTitle()} · ${state.antigravityBaseUrl}"
++                            configured -> "Disabled for ${agent.localizedTitle()} — using native sign-in/provider"
++                            else -> "One URL & encrypted key shared by Antigravity, Claude Code & DeepSeek."
++                        },
++                        fontSize = 12.sp,
++                        color = if (active) Color(0xFF2E9D72) else MaterialTheme.colorScheme.onSurfaceVariant,
+                     )
 -                    Text(
 -                        if (auth.status == AntigravityAuthStatus.SIGNED_IN) stringResource(R.string.st_connected_with_google) else stringResource(R.string.st_required_for_antigravity),
 -                        fontSize = 11.sp,
 -                        color = if (auth.status == AntigravityAuthStatus.SIGNED_IN) Color(0xFF2E9D72) else MaterialTheme.colorScheme.onSurfaceVariant,
--                    )
-+                    Text(if (apiKeyMode && apiKeyInput.isBlank()) "Save URL" else "Save key")
++                }
++                if (configured) {
++                    Switch(
++                        checked = enabledForAgent,
++                        onCheckedChange = onToggleForAgent,
+                     )
                  }
 -                if (auth.status == AntigravityAuthStatus.SIGNED_IN) {
--                    Text(
++            }
++
++            if (configured) {
++                // Active model picker tile
++                Column(Modifier.fillMaxWidth()) {
++                    Row(
++                        modifier = Modifier.fillMaxWidth(),
++                        verticalAlignment = Alignment.CenterVertically,
++                    ) {
++                        Text(
++                            buildString {
++                                append("Pool Model")
++                                if (state.freeLlmModels.isNotEmpty()) {
++                                    append(" (${state.freeLlmModels.size} tool-capable")
++                                    if (state.freeLlmModelsRawCount > state.freeLlmModels.size) {
++                                        append("/${state.freeLlmModelsRawCount}")
++                                    }
++                                    append(")")
++                                }
++                            },
++                            fontSize = 12.sp,
++                            fontWeight = FontWeight.Medium,
++                            color = MaterialTheme.colorScheme.onSurfaceVariant,
++                            modifier = Modifier.weight(1f),
++                        )
++                        Row(
++                            verticalAlignment = Alignment.CenterVertically,
++                            modifier = Modifier
++                                .clickable(enabled = !state.freeLlmModelsLoading) { onRefreshModels() }
++                                .padding(start = 6.dp, top = 2.dp, bottom = 2.dp),
++                        ) {
++                            if (state.freeLlmModelsLoading) {
++                                CircularProgressIndicator(Modifier.size(11.dp), strokeWidth = 1.4.dp, color = PocketOrange)
++                                Spacer(Modifier.width(4.dp))
++                            }
++                            Text(
++                                "Refresh",
++                                fontSize = 11.sp,
++                                color = PocketOrange,
++                                fontWeight = FontWeight.SemiBold,
++                            )
++                        }
++                    }
++                    Spacer(Modifier.height(6.dp))
++                    Surface(
++                        shape = RoundedCornerShape(14.dp),
++                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
++                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
++                        modifier = Modifier
++                            .fillMaxWidth()
++                            .clickable { onOpenModelSheet() },
++                    ) {
++                        Row(
++                            modifier = Modifier.padding(12.dp),
++                            verticalAlignment = Alignment.CenterVertically,
++                        ) {
++                            Box(
++                                modifier = Modifier
++                                    .size(32.dp)
++                                    .background(PocketOrange.copy(alpha = 0.12f), RoundedCornerShape(9.dp)),
++                                contentAlignment = Alignment.Center,
++                            ) {
++                                Icon(Icons.Default.AutoAwesome, null, tint = PocketOrange, modifier = Modifier.size(16.dp))
++                            }
++                            Spacer(Modifier.width(10.dp))
++                            Column(Modifier.weight(1f)) {
++                                Text(
++                                    com.jarves.mh.runtime.freeLlmModelDisplayName(state.freeLlmSelectedModel, state.freeLlmModels),
++                                    fontWeight = FontWeight.SemiBold,
++                                    fontSize = 14.sp,
++                                    maxLines = 1,
++                                    overflow = TextOverflow.Ellipsis,
++                                )
++                                Text(
++                                    state.freeLlmSelectedModel,
++                                    fontSize = 11.sp,
++                                    fontFamily = FontFamily.Monospace,
++                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
++                                    maxLines = 1,
++                                    overflow = TextOverflow.Ellipsis,
++                                )
++                            }
++                            Icon(Icons.Default.KeyboardArrowDown, stringResource(R.string.st_choose_model), tint = MaterialTheme.colorScheme.onSurfaceVariant)
++                        }
++                    }
++                }
++
++                state.freeLlmModelsError?.let { errorText ->
++                    Surface(
++                        shape = RoundedCornerShape(12.dp),
++                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f),
++                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
++                        modifier = Modifier.fillMaxWidth(),
++                    ) {
++                        Row(Modifier.padding(10.dp), verticalAlignment = Alignment.Top) {
++                            Icon(Icons.Default.Warning, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(15.dp))
++                            Spacer(Modifier.width(8.dp))
++                            Text(errorText, fontSize = 11.sp, lineHeight = 15.sp, color = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.weight(1f))
++                        }
++                    }
++                }
++
++                state.lastRoutedModel?.takeIf(String::isNotBlank)?.let { routed ->
++                    val timing = state.lastRoutedDurationMs?.let { ms ->
++                        if (ms >= 1_000L) " · %.1fs".format(ms / 1_000.0) else " · ${ms}ms"
++                    }.orEmpty()
++                    val fallbacks = if (state.lastRoutedFallbacks > 0) " · ${state.lastRoutedFallbacks} fallback(s)" else ""
+                     Text(
 -                        stringResource(R.string.st_disconnect),
--                        fontSize = 11.sp,
++                        "Last answered: $routed$timing$fallbacks",
+                         fontSize = 11.sp,
 -                        color = MaterialTheme.colorScheme.onSurfaceVariant,
 -                        modifier = Modifier
 -                            .clickable { onLogout() }
 -                            .padding(horizontal = 6.dp, vertical = 4.dp),
--                    )
-+                if (apiKeyMode) {
-+                    OutlinedButton(
-+                        onClick = {
-+                            apiKeyInput = ""
-+                            onClearApiKey()
-+                        },
-+                        shape = RoundedCornerShape(12.dp),
-+                    ) {
-+                        Text("Clear key")
-+                    }
++                        fontFamily = FontFamily.Monospace,
++                        color = Color(0xFF2E9D72),
+                     )
                  }
-             }
+-            }
  
 -            // Authentication actions if not signed in
 -            when (auth.status) {
 -                AntigravityAuthStatus.STARTING, AntigravityAuthStatus.COMPLETING -> {
 -                    LinearProgressIndicator(Modifier.fillMaxWidth())
-+            if (!apiKeyMode) {
-+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-+                Text(stringResource(R.string.st_google_account), fontSize = 20.sp, fontWeight = FontWeight.Bold)
++                Row(
++                    modifier = Modifier.fillMaxWidth(),
++                    horizontalArrangement = Arrangement.spacedBy(8.dp),
++                ) {
++                    OutlinedButton(
++                        onClick = onTest,
++                        enabled = active && state.apiPingStatus != ApiPingStatus.PINGING,
++                        modifier = Modifier.weight(1f).height(42.dp),
++                        shape = RoundedCornerShape(12.dp),
++                        border = BorderStroke(1.dp, PocketOrange.copy(alpha = 0.65f)),
++                    ) {
++                        if (state.apiPingStatus == ApiPingStatus.PINGING) {
++                            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.8.dp, color = PocketOrange)
++                            Spacer(Modifier.width(6.dp))
++                        }
++                        Text(
++                            if (state.apiPingStatus == ApiPingStatus.PINGING) "Testing…" else "Test",
++                            color = PocketOrange,
++                            fontWeight = FontWeight.SemiBold,
++                        )
++                    }
++                    OutlinedButton(
++                        onClick = { credentialsExpanded = !credentialsExpanded },
++                        modifier = Modifier.height(42.dp),
++                        shape = RoundedCornerShape(12.dp),
++                    ) {
++                        Text(if (credentialsExpanded) "Hide key" else "URL / Key")
++                    }
+                 }
+-                AntigravityAuthStatus.AWAITING_CODE -> {
+-                    auth.authorizationUrl?.let { url ->
+-                        OutlinedButton(
+-                            onClick = { clipboard.setText(AnnotatedString(url)) },
+-                            modifier = Modifier.fillMaxWidth(),
+-                            shape = RoundedCornerShape(12.dp),
+-                        ) {
+-                            Text(stringResource(R.string.st_copy_google_signin_url))
++
++                if (active) {
++                    state.apiPingMessage?.takeIf { state.apiPingStatus != ApiPingStatus.IDLE }?.let { message ->
++                        Row(verticalAlignment = Alignment.CenterVertically) {
++                            Icon(
++                                if (state.apiPingStatus == ApiPingStatus.FAILED) Icons.Default.Warning else Icons.Default.CheckCircle,
++                                contentDescription = null,
++                                tint = if (state.apiPingStatus == ApiPingStatus.FAILED) MaterialTheme.colorScheme.error else Color(0xFF2E9D72),
++                                modifier = Modifier.size(14.dp),
++                            )
++                            Spacer(Modifier.width(7.dp))
++                            Text(
++                                message,
++                                fontSize = 10.sp,
++                                lineHeight = 14.sp,
++                                color = if (state.apiPingStatus == ApiPingStatus.FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
++                                modifier = Modifier.weight(1f),
++                            )
+                         }
+                     }
++                }
++            }
++
++            AnimatedVisibility(credentialsExpanded || !configured) {
++                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                     OutlinedTextField(
+-                        value = code,
+-                        onValueChange = onCode,
+-                        label = { Text(stringResource(R.string.st_one_time_auth_code)) },
++                        value = apiKeyInput,
++                        onValueChange = { apiKeyInput = it },
++                        label = { Text(if (configured) "Replace FreeLLMAPI key (stored encrypted)" else "FreeLLMAPI unified key") },
++                        placeholder = { Text("freellmapi-…") },
+                         singleLine = true,
++                        visualTransformation = PasswordVisualTransformation(),
+                         modifier = Modifier.fillMaxWidth(),
+                         shape = RoundedCornerShape(12.dp),
+                     )
+-                    Button(
+-                        onClick = onSubmitCode,
+-                        enabled = code.isNotBlank(),
++                    OutlinedTextField(
++                        value = baseUrlInput,
++                        onValueChange = { baseUrlInput = it },
++                        label = { Text("FreeLLMAPI base URL (no /v1 or /v1beta)") },
++                        placeholder = { Text(com.jarves.mh.runtime.DEFAULT_FREELLMAPI_BASE_URL) },
++                        supportingText = {
++                            val local = baseUrlInput.isBlank() ||
++                                com.jarves.mh.runtime.isLocalFreeLlmBaseUrl(baseUrlInput)
++                            Text(
++                                if (local) {
++                                    "Keep this on 127.0.0.1 — FreeLLMAPI holds your provider keys. Shared across all 3 agents."
++                                } else {
++                                    "Warning: this is not on this phone. Your unified key will be sent to that address."
++                                },
++                                color = if (local) MaterialTheme.colorScheme.onSurfaceVariant
++                                else MaterialTheme.colorScheme.error,
++                            )
++                        },
++                        singleLine = true,
+                         modifier = Modifier.fillMaxWidth(),
+                         shape = RoundedCornerShape(12.dp),
++                    )
++                    Row(
++                        modifier = Modifier.fillMaxWidth(),
++                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                     ) {
+-                        Text(stringResource(R.string.st_complete_signin))
++                        Button(
++                            onClick = {
++                                onSaveApiKey(apiKeyInput, baseUrlInput)
++                                apiKeyInput = ""
++                            },
++                            enabled = apiKeyInput.isNotBlank() || baseUrlInput.isNotBlank(),
++                            modifier = Modifier.weight(1f),
++                            shape = RoundedCornerShape(12.dp),
++                        ) {
++                            Text(if (configured && apiKeyInput.isBlank()) "Save URL" else "Save key")
++                        }
++                        if (configured) {
++                            OutlinedButton(
++                                onClick = {
++                                    apiKeyInput = ""
++                                    onClearApiKey()
++                                },
++                                shape = RoundedCornerShape(12.dp),
++                            ) {
++                                Text("Clear key")
++                            }
++                        }
+                     }
+                 }
+-                AntigravityAuthStatus.SIGNED_OUT, AntigravityAuthStatus.ERROR -> {
+-                    Button(
+-                        onClick = onStartLogin,
+-                        modifier = Modifier.fillMaxWidth(),
+-                        shape = RoundedCornerShape(12.dp),
++            }
++        }
++    }
++}
++
++/**
++ * Modern Antigravity Configuration Bento Card (Google OAuth sign-in & native CLI models).
++ */
++@Composable
++private fun AgentAntigravityCard(
++    state: AppUiState,
++    code: String,
++    onCode: (String) -> Unit,
++    onStartLogin: () -> Unit,
++    onSubmitCode: () -> Unit,
++    onLogout: () -> Unit,
++    onRefreshModels: () -> Unit,
++    onOpenModelSheet: () -> Unit,
++    onSetEffort: (String) -> Unit,
++    onTest: () -> Unit,
++    freeLlmActive: Boolean,
++) {
++    val clipboard = LocalClipboardManager.current
++    val auth = state.antigravityAuth
++    val isReady = auth.status == AntigravityAuthStatus.SIGNED_IN
++
++    Surface(
++        color = MaterialTheme.colorScheme.surface,
++        shape = RoundedCornerShape(20.dp),
++        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
++        modifier = Modifier.fillMaxWidth(),
++    ) {
++        Column(
++            Modifier.padding(16.dp),
++            verticalArrangement = Arrangement.spacedBy(14.dp),
++        ) {
++            Text(
++                if (freeLlmActive) "Google Account (Optional fallback)" else stringResource(R.string.st_google_account),
++                fontSize = if (freeLlmActive) 15.sp else 20.sp,
++                fontWeight = FontWeight.Bold,
++            )
++            if (freeLlmActive) {
++                Text(
++                    "FreeLLMAPI is active above. Turn off the switch above to use Google sign-in and native agy models instead.",
++                    fontSize = 11.sp,
++                    color = MaterialTheme.colorScheme.onSurfaceVariant,
++                )
++            }
++            if (!freeLlmActive) {
 +                // Google Account Row
 +                Row(
 +                    modifier = Modifier.fillMaxWidth(),
@@ -681,7 +2427,8 @@ index 41d2161..83bd39b 100644
 +                            .background(Color(0xFF34A853).copy(alpha = 0.14f), RoundedCornerShape(10.dp))
 +                            .border(1.dp, Color(0xFF34A853).copy(alpha = 0.3f), RoundedCornerShape(10.dp)),
 +                        contentAlignment = Alignment.Center,
-+                    ) {
+                     ) {
+-                        Text(if (auth.status == AntigravityAuthStatus.ERROR) stringResource(R.string.st_reconnect_google) else stringResource(R.string.agent_google_signin))
 +                        Text("G", color = Color(0xFF34A853), fontWeight = FontWeight.Bold, fontSize = 15.sp)
 +                    }
 +                    Spacer(Modifier.width(10.dp))
@@ -710,12 +2457,9 @@ index 41d2161..83bd39b 100644
 +                                .clickable { onLogout() }
 +                                .padding(horizontal = 6.dp, vertical = 4.dp),
 +                        )
-+                    }
+                     }
                  }
--                AntigravityAuthStatus.AWAITING_CODE -> {
--                    auth.authorizationUrl?.let { url ->
--                        OutlinedButton(
--                            onClick = { clipboard.setText(AnnotatedString(url)) },
+-                AntigravityAuthStatus.SIGNED_IN -> {}
 +
 +                // Authentication actions if not signed in
 +                when (auth.status) {
@@ -743,37 +2487,12 @@ index 41d2161..83bd39b 100644
 +                        Button(
 +                            onClick = onSubmitCode,
 +                            enabled = code.isNotBlank(),
-                             modifier = Modifier.fillMaxWidth(),
-                             shape = RoundedCornerShape(12.dp),
-                         ) {
--                            Text(stringResource(R.string.st_copy_google_signin_url))
++                            modifier = Modifier.fillMaxWidth(),
++                            shape = RoundedCornerShape(12.dp),
++                        ) {
 +                            Text(stringResource(R.string.st_complete_signin))
-                         }
-                     }
--                    OutlinedTextField(
--                        value = code,
--                        onValueChange = onCode,
--                        label = { Text(stringResource(R.string.st_one_time_auth_code)) },
--                        singleLine = true,
--                        modifier = Modifier.fillMaxWidth(),
--                        shape = RoundedCornerShape(12.dp),
--                    )
--                    Button(
--                        onClick = onSubmitCode,
--                        enabled = code.isNotBlank(),
--                        modifier = Modifier.fillMaxWidth(),
--                        shape = RoundedCornerShape(12.dp),
--                    ) {
--                        Text(stringResource(R.string.st_complete_signin))
--                    }
--                }
--                AntigravityAuthStatus.SIGNED_OUT, AntigravityAuthStatus.ERROR -> {
--                    Button(
--                        onClick = onStartLogin,
--                        modifier = Modifier.fillMaxWidth(),
--                        shape = RoundedCornerShape(12.dp),
--                    ) {
--                        Text(if (auth.status == AntigravityAuthStatus.ERROR) stringResource(R.string.st_reconnect_google) else stringResource(R.string.agent_google_signin))
++                        }
++                    }
 +                    AntigravityAuthStatus.SIGNED_OUT, AntigravityAuthStatus.ERROR -> {
 +                        Button(
 +                            onClick = onStartLogin,
@@ -782,31 +2501,52 @@ index 41d2161..83bd39b 100644
 +                        ) {
 +                            Text(if (auth.status == AntigravityAuthStatus.ERROR) stringResource(R.string.st_reconnect_google) else stringResource(R.string.agent_google_signin))
 +                        }
-                     }
++                    }
 +                    AntigravityAuthStatus.SIGNED_IN -> {}
-                 }
--                AntigravityAuthStatus.SIGNED_IN -> {}
++                }
              }
  
 -            if (auth.status == AntigravityAuthStatus.SIGNED_IN) {
-+            if (isReady) {
++            if (!freeLlmActive && isReady) {
                  HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
  
                  // Active Intelligence Model Tile
-@@ -1526,7 +1613,7 @@ private fun AgentAntigravityCard(
+@@ -1526,7 +2035,7 @@ private fun AgentAntigravityCard(
                  }
              }
  
 -            if (auth.status == AntigravityAuthStatus.SIGNED_IN) {
-+            if (isReady) {
++            if (!freeLlmActive && isReady) {
                  OutlinedButton(
                      onClick = onTest,
                      enabled = state.apiPingStatus != ApiPingStatus.PINGING,
+@@ -1666,7 +2175,20 @@ private fun AgentProviderCard(
+         Column(
+             Modifier.padding(horizontal = 16.dp, vertical = 18.dp),
+         ) {
+-            Text(stringResource(R.string.agent_provider_title), fontSize = 20.sp, fontWeight = FontWeight.Bold)
++            val freeLlmActiveHere = state.antigravityApiKeyConfigured && state.agentKind in state.freeLlmEnabledAgents
++            Text(
++                if (freeLlmActiveHere) "Native Provider (Fallback when FreeLLMAPI is off)" else stringResource(R.string.agent_provider_title),
++                fontSize = if (freeLlmActiveHere) 15.sp else 20.sp,
++                fontWeight = FontWeight.Bold,
++            )
++            if (freeLlmActiveHere) {
++                Spacer(Modifier.height(4.dp))
++                Text(
++                    "FreeLLMAPI is active above for ${state.agentKind.localizedTitle()}. Toggle it off above to use this provider instead.",
++                    fontSize = 11.sp,
++                    color = MaterialTheme.colorScheme.onSurfaceVariant,
++                )
++            }
+             Spacer(Modifier.height(12.dp))
+ 
+             PremiumSummaryRow(
 diff --git a/app/src/main/java/com/jarves/mh/ui/MainViewModel.kt b/app/src/main/java/com/jarves/mh/ui/MainViewModel.kt
-index fe4ecf6..df466f3 100644
+index fe4ecf6..410cf61 100644
 --- a/app/src/main/java/com/jarves/mh/ui/MainViewModel.kt
 +++ b/app/src/main/java/com/jarves/mh/ui/MainViewModel.kt
-@@ -54,10 +54,18 @@ import com.jarves.mh.runtime.ClaudeRuntimeBridge
+@@ -54,10 +54,27 @@ import com.jarves.mh.runtime.ClaudeRuntimeBridge
  import com.jarves.mh.runtime.DshRuntimeBridge
  import com.jarves.mh.runtime.AgentRegistry
  import com.jarves.mh.runtime.AgentUpdateInfo
@@ -816,16 +2556,25 @@ index fe4ecf6..df466f3 100644
  import com.jarves.mh.runtime.AntigravityAuthStatus
  import com.jarves.mh.runtime.AntigravityRuntimeBridge
 +import com.jarves.mh.runtime.DEFAULT_FREELLMAPI_BASE_URL
++import com.jarves.mh.runtime.FREELLMAPI_AUTO_MODEL
 +import com.jarves.mh.runtime.FREELLMAPI_PROVIDER_ID
++import com.jarves.mh.runtime.FreeLlmAgentConfig
++import com.jarves.mh.runtime.FreeLlmApiClient
++import com.jarves.mh.runtime.FreeLlmModel
++import com.jarves.mh.runtime.FreeLlmModelsResult
++import com.jarves.mh.runtime.RoutedResponseInfo
 +import com.jarves.mh.runtime.antigravityApiKeyEnv
 +import com.jarves.mh.runtime.ensureAntigravitySettingsFile
++import com.jarves.mh.runtime.formatRoutedSummary
++import com.jarves.mh.runtime.isLocalFreeLlmBaseUrl
 +import com.jarves.mh.runtime.isLocalGeminiBaseUrl
++import com.jarves.mh.runtime.normalizeFreeLlmBaseUrl
 +import com.jarves.mh.runtime.normalizeGeminiBaseUrl
 +import com.jarves.mh.runtime.redactSecrets
  import com.jarves.mh.runtime.NativeSpawnProcess
  import com.jarves.mh.runtime.WorkspaceGit
  import com.jarves.mh.runtime.WorkspaceGitDiff
-@@ -241,14 +249,51 @@ internal fun sanitizeTerminalOutput(text: String): String = text
+@@ -241,14 +258,51 @@ internal fun sanitizeTerminalOutput(text: String): String = text
  
  private val ANTIGRAVITY_MODEL_EFFORT = Regex("^(.*)-(low|medium|high|xhigh)$")
  
@@ -878,7 +2627,7 @@ index fe4ecf6..df466f3 100644
  private data class ProjectTerminalSnapshot(
      val lines: List<TerminalOutputLine> = emptyList(),
      val cwd: String = "/workspace",
-@@ -394,6 +439,8 @@ data class AppUiState(
+@@ -394,10 +448,26 @@ data class AppUiState(
      val agentUpdateTotalBytes: Long? = null,
      val agentUpdateBytesPerSecond: Long? = null,
      val antigravityAuth: AntigravityAuthState = AntigravityAuthState(),
@@ -887,16 +2636,82 @@ index fe4ecf6..df466f3 100644
      val antigravityModel: String = "",
      val antigravityEffort: String = "high",
      val antigravityModels: List<String> = emptyList(),
-@@ -448,6 +495,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+     val antigravityModelsLoading: Boolean = false,
++    val freeLlmSelectedModel: String = FREELLMAPI_AUTO_MODEL,
++    val freeLlmModels: List<FreeLlmModel> = emptyList(),
++    val freeLlmModelsLoading: Boolean = false,
++    val freeLlmModelsError: String? = null,
++    val freeLlmModelsRawCount: Int = 0,
++    val freeLlmModelsFilteredOutCount: Int = 0,
++    val freeLlmEnabledAgents: Set<AgentKind> = setOf(
++        AgentKind.ANTIGRAVITY,
++        AgentKind.CLAUDE_CODE,
++        AgentKind.DEEPSEEK_HARNESS,
++    ),
++    val lastRoutedModel: String? = null,
++    val lastRoutedDurationMs: Long? = null,
++    val lastRoutedFallbacks: Int = 0,
+     val androidBuildRunning: Boolean = false,
+     val androidBuildMessage: String? = null,
+     val androidBuildPhase: AndroidBuildPhase = AndroidBuildPhase.IDLE,
+@@ -433,8 +503,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+ 
+     private val vault = ApiKeyVault(application)
+     private val preferences = AppPreferences(application)
+-    private val claudeRuntime = ClaudeRuntimeBridge(application) { profile -> vault.get(profile.kind.name) }
+-    private val dshRuntime = DshRuntimeBridge(application) { profile -> vault.get(profile.kind.name) }
++    private fun freeLlmConfigFor(agent: AgentKind): FreeLlmAgentConfig? {
++        if (!preferences.isFreeLlmEnabledForAgent(agent)) return null
++        val key = vault.get(FREELLMAPI_PROVIDER_ID)?.trim()?.takeIf(String::isNotEmpty) ?: return null
++        return FreeLlmAgentConfig(
++            baseUrl = preferences.freeLlmBaseUrl,
++            apiKey = key,
++            model = preferences.freeLlmModel,
++        )
++    }
++
++    private fun recordRoutedResponse(info: RoutedResponseInfo) {
++        _state.update {
++            it.copy(
++                lastRoutedModel = info.routedVia,
++                lastRoutedDurationMs = info.durationMs,
++                lastRoutedFallbacks = info.fallbackAttempts,
++            )
++        }
++    }
++
++    private val claudeRuntime = ClaudeRuntimeBridge(
++        application,
++        secretFor = { profile -> vault.get(profile.kind.name) },
++        freeLlmConfig = { freeLlmConfigFor(AgentKind.CLAUDE_CODE) },
++        onRouted = ::recordRoutedResponse,
++    )
++    private val dshRuntime = DshRuntimeBridge(
++        application,
++        secretFor = { profile -> vault.get(profile.kind.name) },
++        freeLlmConfig = { freeLlmConfigFor(AgentKind.DEEPSEEK_HARNESS) },
++        onRouted = ::recordRoutedResponse,
++    )
+     private val installer = RuntimeInstaller(application)
+     private val workspaceGit = WorkspaceGit(installer, application.cacheDir)
+     private var workspaceGitRefresh = 0L
+@@ -448,6 +548,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
          saveConversationId = { projectId, id ->
              _state.value.activeChatId?.let { preferences.saveAgentConversation(AgentKind.ANTIGRAVITY, projectId, it, id) }
          },
-+        apiKey = { vault.get(FREELLMAPI_PROVIDER_ID) },
-+        baseUrl = { preferences.antigravityBaseUrl },
++        freeLlmConfig = { freeLlmConfigFor(AgentKind.ANTIGRAVITY) },
++        onRouted = ::recordRoutedResponse,
      )
      private val agentRegistry = AgentRegistry.builtIns(claudeRuntime, dshRuntime, antigravityRuntime)
      private fun activeRuntime(): com.jarves.mh.runtime.RuntimeBridge = agentRegistry.require(_state.value.agentKind).runtime
-@@ -496,13 +545,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+@@ -490,19 +592,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+         ?.let(AgentKind::fromStored)
+         ?: initialAgentKind
+     private var antigravityModelRefresh: kotlinx.coroutines.Job? = null
++    private var freeLlmModelRefresh: kotlinx.coroutines.Job? = null
+     private var attemptedAntigravityUpgrade = false
+     private val antigravityAuthController = AntigravityAuthController(
+         application,
          preferences.antigravitySignedIn,
          preferences.antigravityAccountEmail,
      ) { signedIn, email ->
@@ -934,20 +2749,23 @@ index fe4ecf6..df466f3 100644
      private val _state = MutableStateFlow(
          AppUiState(
              startupMessage = str(R.string.vm_checking_device),
-@@ -519,8 +589,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+@@ -519,9 +643,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                  message = preferences.antigravityAccountEmail.takeIf(String::isNotBlank)?.let { str(R.string.vm_connected_as, it) },
                  accountEmail = preferences.antigravityAccountEmail.takeIf(String::isNotBlank),
              ),
 -            antigravityModel = preferences.antigravityModel,
 -            antigravityModels = preferences.antigravityModels,
 +            antigravityApiKeyConfigured = vault.contains(FREELLMAPI_PROVIDER_ID),
-+            antigravityBaseUrl = preferences.antigravityBaseUrl,
++            antigravityBaseUrl = preferences.freeLlmBaseUrl,
 +            antigravityModel = initialAntigravityModel,
 +            antigravityModels = initialAntigravityModels,
              antigravityEffort = preferences.antigravityEffort,
++            freeLlmSelectedModel = preferences.freeLlmModel,
++            freeLlmEnabledAgents = AgentKind.entries.filter { preferences.isFreeLlmEnabledForAgent(it) }.toSet(),
              themeMode = runCatching { com.jarves.mh.ui.theme.AppThemeMode.valueOf(preferences.themeMode.uppercase()) }
                  .getOrDefault(com.jarves.mh.ui.theme.AppThemeMode.DARK),
-@@ -618,11 +690,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+             languageCode = preferences.languageCode,
+@@ -618,11 +746,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
              antigravityAuthController.state.collect { auth ->
                  val previous = _state.value.antigravityAuth
                  val signedIn = auth.status == AntigravityAuthStatus.SIGNED_IN
@@ -962,7 +2780,7 @@ index fe4ecf6..df466f3 100644
                          updated
                      } else {
                          updated.copy(
-@@ -632,7 +705,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+@@ -632,7 +761,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                          )
                      }
                  }
@@ -971,7 +2789,7 @@ index fe4ecf6..df466f3 100644
                      refreshAntigravityModels(quiet = true)
                  }
                  auth.authorizationUrl?.takeIf { it != lastOpenedAntigravityAuthUrl }?.let { url ->
-@@ -647,7 +720,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+@@ -647,7 +776,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                  }
              }
          }
@@ -981,12 +2799,13 @@ index fe4ecf6..df466f3 100644
              installer.requiredAntigravityUpdate() == null
          ) {
              viewModelScope.launch { antigravityAuthController.beginLogin() }
-@@ -2501,14 +2575,95 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+@@ -2501,14 +2631,152 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
          autoPingApi()
      }
  
 +    private fun isAntigravityReady(): Boolean =
-+        _state.value.antigravityApiKeyConfigured || _state.value.antigravityAuth.status == AntigravityAuthStatus.SIGNED_IN
++        (preferences.isFreeLlmEnabledForAgent(AgentKind.ANTIGRAVITY) && _state.value.antigravityApiKeyConfigured) ||
++            _state.value.antigravityAuth.status == AntigravityAuthStatus.SIGNED_IN
 +
      fun finishAntigravityOnboarding() {
 -        check(_state.value.antigravityAuth.status == AntigravityAuthStatus.SIGNED_IN) {
@@ -997,13 +2816,43 @@ index fe4ecf6..df466f3 100644
          _state.update { it.copy(onboardingComplete = true, startupStage = StartupStage.READY) }
      }
  
++    fun setFreeLlmModel(modelId: String) {
++        val cleaned = modelId.trim().ifBlank { FREELLMAPI_AUTO_MODEL }
++        preferences.freeLlmModel = cleaned
++        _state.update { it.copy(freeLlmSelectedModel = cleaned) }
++    }
++
++    fun setFreeLlmEnabledForAgent(agent: AgentKind, enabled: Boolean) {
++        preferences.setFreeLlmEnabledForAgent(agent, enabled)
++        val enabledAgents = AgentKind.entries.filter { preferences.isFreeLlmEnabledForAgent(it) }.toSet()
++        _state.update {
++            it.copy(
++                freeLlmEnabledAgents = enabledAgents,
++                apiPingStatus = ApiPingStatus.IDLE,
++                apiPingMessage = null,
++            )
++        }
++        if (agent == AgentKind.ANTIGRAVITY) {
++            val apiKeyMode = enabled && vault.contains(FREELLMAPI_PROVIDER_ID)
++            viewModelScope.launch(Dispatchers.IO) {
++                runCatching {
++                    if (installer.isInstalled()) {
++                        ensureAntigravitySettingsFile(installer.installedRuntime().rootfs, apiKeyMode = apiKeyMode)
++                    }
++                }
++                if (apiKeyMode) refreshFreeLlmModels(quiet = true)
++            }
++        }
++    }
++
 +    fun saveAntigravityApiKeyConfig(apiKeyInput: String, baseUrlInput: String) {
 +        val trimmedKey = apiKeyInput.trim()
 +        val trimmedUrl = baseUrlInput.trim()
++        val wasConfigured = vault.contains(FREELLMAPI_PROVIDER_ID)
 +        if (trimmedKey.isEmpty() && trimmedUrl.isEmpty()) {
 +            _state.update {
 +                it.copy(
-+                    toastMessage = if (vault.contains(FREELLMAPI_PROVIDER_ID)) {
++                    toastMessage = if (wasConfigured) {
 +                        "Enter a base URL or new FreeLLMAPI key to update"
 +                    } else {
 +                        "Paste a FreeLLMAPI key to enable API-key mode"
@@ -1012,20 +2861,26 @@ index fe4ecf6..df466f3 100644
 +            }
 +            return
 +        }
-+        val normalizedUrl = if (trimmedUrl.isNotEmpty()) normalizeGeminiBaseUrl(trimmedUrl) else preferences.antigravityBaseUrl
-+        preferences.antigravityBaseUrl = normalizedUrl
++        val normalizedUrl = if (trimmedUrl.isNotEmpty()) normalizeFreeLlmBaseUrl(trimmedUrl) else preferences.freeLlmBaseUrl
++        preferences.freeLlmBaseUrl = normalizedUrl
 +        if (trimmedKey.isNotEmpty()) {
 +            vault.put(FREELLMAPI_PROVIDER_ID, trimmedKey)
 +        }
 +        val configured = vault.contains(FREELLMAPI_PROVIDER_ID)
++        if (!wasConfigured && configured) {
++            AgentKind.entries.forEach { preferences.setFreeLlmEnabledForAgent(it, true) }
++        }
 +        if (configured) {
 +            antigravityModelRefresh?.cancel()
 +            antigravityModelRefresh = null
++            freeLlmModelRefresh?.cancel()
++            freeLlmModelRefresh = null
 +        }
++        val enabledAgents = AgentKind.entries.filter { preferences.isFreeLlmEnabledForAgent(it) }.toSet()
 +        val toast = when {
-+            configured && !isLocalGeminiBaseUrl(normalizedUrl) ->
++            configured && !isLocalFreeLlmBaseUrl(normalizedUrl) ->
 +                "Saved, but that base URL is not on this phone — your unified key will be sent there. Prefer http://127.0.0.1:3001"
-+            configured && trimmedKey.isNotEmpty() -> "FreeLLMAPI API-key mode saved"
++            configured && trimmedKey.isNotEmpty() -> "FreeLLMAPI saved for Antigravity, Claude Code & DeepSeek"
 +            configured -> "FreeLLMAPI base URL saved"
 +            else -> "Paste a FreeLLMAPI key to enable API-key mode"
 +        }
@@ -1034,15 +2889,25 @@ index fe4ecf6..df466f3 100644
 +                antigravityApiKeyConfigured = configured,
 +                antigravityBaseUrl = normalizedUrl,
 +                antigravityModelsLoading = if (configured) false else it.antigravityModelsLoading,
++                freeLlmEnabledAgents = enabledAgents,
++                freeLlmModelsLoading = false,
++                freeLlmModelsError = null,
 +                apiPingStatus = ApiPingStatus.IDLE,
 +                apiPingMessage = null,
 +                toastMessage = toast,
 +            )
 +        }
-+        if (configured && installer.isAgentInstalled(AgentKind.ANTIGRAVITY)) {
-+            viewModelScope.launch(Dispatchers.IO) {
-+                runCatching { ensureAntigravitySettingsFile(installer.installedRuntime().rootfs, apiKeyMode = true) }
-+                refreshAntigravityModels(quiet = true)
++        if (configured) {
++            refreshFreeLlmModels(quiet = false)
++            if (installer.isAgentInstalled(AgentKind.ANTIGRAVITY)) {
++                viewModelScope.launch(Dispatchers.IO) {
++                    runCatching {
++                        ensureAntigravitySettingsFile(
++                            installer.installedRuntime().rootfs,
++                            apiKeyMode = preferences.isFreeLlmEnabledForAgent(AgentKind.ANTIGRAVITY),
++                        )
++                    }
++                }
 +            }
 +        }
 +    }
@@ -1051,6 +2916,8 @@ index fe4ecf6..df466f3 100644
 +        vault.remove(FREELLMAPI_PROVIDER_ID)
 +        antigravityModelRefresh?.cancel()
 +        antigravityModelRefresh = null
++        freeLlmModelRefresh?.cancel()
++        freeLlmModelRefresh = null
 +        val clearModels = _state.value.antigravityAuth.status != AntigravityAuthStatus.SIGNED_IN
 +        if (clearModels) {
 +            preferences.clearAntigravityModelCache()
@@ -1061,6 +2928,14 @@ index fe4ecf6..df466f3 100644
 +                antigravityModelsLoading = false,
 +                antigravityModels = if (clearModels) emptyList() else it.antigravityModels,
 +                antigravityModel = if (clearModels) "" else it.antigravityModel,
++                freeLlmModels = emptyList(),
++                freeLlmModelsLoading = false,
++                freeLlmModelsError = null,
++                freeLlmModelsRawCount = 0,
++                freeLlmModelsFilteredOutCount = 0,
++                lastRoutedModel = null,
++                lastRoutedDurationMs = null,
++                lastRoutedFallbacks = 0,
 +                apiPingStatus = ApiPingStatus.IDLE,
 +                apiPingMessage = null,
 +                toastMessage = "FreeLLMAPI key removed",
@@ -1078,7 +2953,7 @@ index fe4ecf6..df466f3 100644
      /** Finishes first run without a provider so it can be configured later from Settings. */
      fun skipOnboarding() {
          preferences.onboardingComplete = true
-@@ -2769,13 +2924,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+@@ -2769,13 +3037,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
          ) {
              _state.update { it.copy(toastMessage = str(
                  R.string.vm_model_no_effort,
@@ -1098,90 +2973,92 @@ index fe4ecf6..df466f3 100644
              )) }
              return
          }
-@@ -2791,19 +2945,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+@@ -2789,7 +3056,62 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+         }
+     }
  
++    /** Loads tool-capable models directly from FreeLLMAPI `GET /v1/models?available=true`. */
++    fun refreshFreeLlmModels(quiet: Boolean = false) {
++        val key = vault.get(FREELLMAPI_PROVIDER_ID)?.trim()?.takeIf(String::isNotEmpty)
++        if (key == null) {
++            _state.update {
++                it.copy(
++                    freeLlmModelsLoading = false,
++                    freeLlmModelsError = if (quiet) it.freeLlmModelsError else "Paste a FreeLLMAPI unified key first.",
++                )
++            }
++            return
++        }
++        val baseUrl = preferences.freeLlmBaseUrl
++        freeLlmModelRefresh?.cancel()
++        _state.update { it.copy(freeLlmModelsLoading = true, freeLlmModelsError = null) }
++        freeLlmModelRefresh = viewModelScope.launch(Dispatchers.IO) {
++            val result = FreeLlmApiClient.fetchAvailableModels(baseUrl, key)
++            withContext(Dispatchers.Main) {
++                if (!vault.contains(FREELLMAPI_PROVIDER_ID)) return@withContext
++                when (result) {
++                    is FreeLlmModelsResult.Success -> _state.update { current ->
++                        current.copy(
++                            freeLlmModelsLoading = false,
++                            freeLlmModelsError = null,
++                            freeLlmModels = result.models,
++                            freeLlmModelsRawCount = result.rawCount,
++                            freeLlmModelsFilteredOutCount = result.filteredOutCount,
++                            toastMessage = if (quiet) current.toastMessage else {
++                                val filterNote = if (result.filteredOutCount > 0) {
++                                    " (${result.filteredOutCount} non-tool hidden)"
++                                } else ""
++                                "Loaded ${result.toolCapableCount} models from FreeLLMAPI$filterNote · ${result.durationMs}ms"
++                            },
++                        )
++                    }
++                    is FreeLlmModelsResult.Failure -> _state.update { current ->
++                        current.copy(
++                            freeLlmModelsLoading = false,
++                            freeLlmModelsError = result.message,
++                            freeLlmModels = emptyList(),
++                            freeLlmModelsRawCount = 0,
++                            freeLlmModelsFilteredOutCount = 0,
++                            toastMessage = if (quiet) current.toastMessage else result.message.lineSequence().first(),
++                        )
++                    }
++                }
++            }
++        }
++    }
++
      fun refreshAntigravityModels(quiet: Boolean = false) {
-         val auth = _state.value.antigravityAuth
--        if (auth.status != AntigravityAuthStatus.SIGNED_IN || _state.value.antigravityModelsLoading ||
 +        val configuredKey = vault.get(FREELLMAPI_PROVIDER_ID)?.trim()?.takeIf(String::isNotEmpty)
-+        val apiKeyMode = configuredKey != null
-+        val ready = apiKeyMode || auth.status == AntigravityAuthStatus.SIGNED_IN
-+        if (!ready || _state.value.antigravityModelsLoading ||
++        if (configuredKey != null && preferences.isFreeLlmEnabledForAgent(AgentKind.ANTIGRAVITY)) {
++            refreshFreeLlmModels(quiet = quiet)
++            return
++        }
+         val auth = _state.value.antigravityAuth
+         if (auth.status != AntigravityAuthStatus.SIGNED_IN || _state.value.antigravityModelsLoading ||
              _state.value.agentUpdating == AgentKind.ANTIGRAVITY || !installer.isAgentInstalled(AgentKind.ANTIGRAVITY)
-         ) return
-         _state.update { it.copy(antigravityModelsLoading = true) }
+@@ -2798,6 +3120,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
          antigravityModelRefresh = viewModelScope.launch(Dispatchers.IO) {
-+            var usedFallback = false
              val result = runCatching {
                  val runtime = installer.installedRuntime()
-+                ensureAntigravitySettingsFile(runtime.rootfs, apiKeyMode)
++                ensureAntigravitySettingsFile(runtime.rootfs, apiKeyMode = false)
                  val workspace = File(getApplication<Application>().filesDir, "workspaces/antigravity-models").apply { mkdirs() }
                  val process = installer.process(
                      runtime.proot,
-                     runtime.rootfs,
-                     workspace,
--                    emptyMap(),
-+                    antigravityApiKeyEnv(configuredKey, preferences.antigravityBaseUrl),
-                     listOf(com.jarves.mh.runtime.RuntimeInstaller.AGY_GUEST_PATH, "models"),
-                     guestWorkspacePath = "/workspace/antigravity-models",
-                     emulateHardLinks = false,
-@@ -2819,20 +2978,45 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
-                 }
-                 val exitCode = process.waitFor()
-                 val output = (process as? NativeSpawnProcess)?.outputFile?.readTailText(MAX_PROCESS_OUTPUT_BYTES).orEmpty()
--                if (com.jarves.mh.runtime.antigravitySignInCheck(output, exitCode) ==
--                    com.jarves.mh.runtime.AntigravitySignInCheck.SIGNED_OUT
--                ) {
--                    error(str(R.string.vm_antigravity_reconnect))
-+                if (apiKeyMode) {
-+                    val parsed = if (exitCode == 0) {
-+                        parseAntigravityApiKeyModelList(output.lineSequence().map { sanitizeTerminalOutput(it) })
-+                    } else {
-+                        emptyList()
-+                    }
-+                    if (parsed.isNotEmpty()) {
-+                        parsed
-+                    } else {
-+                        usedFallback = true
-+                        ANTIGRAVITY_API_KEY_FALLBACK_MODELS
-+                    }
-+                } else {
-+                    if (com.jarves.mh.runtime.antigravitySignInCheck(output, exitCode) ==
-+                        com.jarves.mh.runtime.AntigravitySignInCheck.SIGNED_OUT
-+                    ) {
-+                        error(str(R.string.vm_antigravity_reconnect))
-+                    }
-+                    check(exitCode == 0) { str(R.string.vm_antigravity_list_models_failed) }
-+                    parseAntigravityModelList(output.lineSequence().map { sanitizeTerminalOutput(it) })
-+                        .also { check(it.isNotEmpty()) { str(R.string.vm_antigravity_no_models) } }
-+                }
-+            }.let { attempt ->
-+                if (apiKeyMode && attempt.isFailure) {
-+                    usedFallback = true
-+                    Result.success(ANTIGRAVITY_API_KEY_FALLBACK_MODELS)
-+                } else {
-+                    attempt
-                 }
--                check(exitCode == 0) { str(R.string.vm_antigravity_list_models_failed) }
--                parseAntigravityModelList(output.lineSequence().map { sanitizeTerminalOutput(it) })
--                    .also { check(it.isNotEmpty()) { str(R.string.vm_antigravity_no_models) } }
+@@ -2830,9 +3153,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
              }
              withContext(Dispatchers.Main) {
                  val currentAuth = _state.value.antigravityAuth
 -                if (!preferences.antigravitySignedIn || currentAuth.status != AntigravityAuthStatus.SIGNED_IN ||
 -                    currentAuth.accountEmail != auth.accountEmail
 -                ) return@withContext
-+                val stillReady = if (apiKeyMode) {
-+                    _state.value.antigravityApiKeyConfigured
-+                } else {
-+                    preferences.antigravitySignedIn && currentAuth.status == AntigravityAuthStatus.SIGNED_IN &&
-+                        currentAuth.accountEmail == auth.accountEmail
-+                }
++                val stillReady = preferences.antigravitySignedIn &&
++                    currentAuth.status == AntigravityAuthStatus.SIGNED_IN &&
++                    currentAuth.accountEmail == auth.accountEmail
 +                if (!stillReady) return@withContext
                  _state.update { current ->
                      result.fold(
                          onSuccess = { models ->
-@@ -2842,6 +3026,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+@@ -2842,6 +3166,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                              )?.takeIf(models::contains)
                              val selected = preferred
                                  ?: current.antigravityModel.takeIf(models::contains)
@@ -1189,24 +3066,18 @@ index fe4ecf6..df466f3 100644
                                  ?: models.first()
                              val selectedEffort = antigravityEffortFromModel(selected) ?: current.antigravityEffort
                              preferences.antigravityModel = selected
-@@ -2853,6 +3038,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
-                                 antigravityModels = models,
-                                 antigravityModel = selected,
-                                 antigravityEffort = selectedEffort,
-+                                toastMessage = if (usedFallback && !quiet) {
-+                                    "Using fallback FreeLLMAPI model list (agy models returned no usable IDs)"
-+                                } else {
-+                                    current.toastMessage
-+                                },
-                             )
-                         },
-                         onFailure = { error -> current.copy(
-@@ -2870,9 +3060,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+@@ -2868,11 +3193,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
  
-     /** Refreshes the account's Antigravity models at most once a day in the background. */
+ 
+ 
+-    /** Refreshes the account's Antigravity models at most once a day in the background. */
++    /** Refreshes models at startup when stale. */
      private fun refreshAntigravityModelsIfStale() {
--        if (!preferences.antigravitySignedIn) return
-+        if (!preferences.antigravitySignedIn && !vault.contains(FREELLMAPI_PROVIDER_ID)) return
++        if (vault.contains(FREELLMAPI_PROVIDER_ID)) {
++            refreshFreeLlmModels(quiet = true)
++            return
++        }
+         if (!preferences.antigravitySignedIn) return
          val age = System.currentTimeMillis() - preferences.antigravityModelsRefreshedMillis
 -        if (preferences.antigravityModels.isEmpty() || age > ANTIGRAVITY_MODELS_MAX_AGE_MS) {
 +        if (preferences.antigravityModels.isEmpty() || age > ANTIGRAVITY_MODELS_MAX_AGE_MS ||
@@ -1216,7 +3087,52 @@ index fe4ecf6..df466f3 100644
              refreshAntigravityModels(quiet = true)
          }
      }
-@@ -3113,7 +3306,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+@@ -3053,10 +3385,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+     }
+ 
+     fun pingApi() {
+-        if (_state.value.agentKind == AgentKind.ANTIGRAVITY) {
++        val activeAgent = _state.value.agentKind
++        val activeFreeLlm = freeLlmConfigFor(activeAgent)
++        if (activeAgent == AgentKind.ANTIGRAVITY) {
+             testAntigravityConnection()
+             return
+         }
++        if (activeFreeLlm != null) {
++            if (_state.value.apiPingStatus == ApiPingStatus.PINGING) return
++            _state.update {
++                it.copy(
++                    apiPingStatus = ApiPingStatus.PINGING,
++                    apiPingMessage = "Checking FreeLLMAPI at ${activeFreeLlm.baseUrl}…",
++                )
++            }
++            viewModelScope.launch {
++                when (val result = FreeLlmApiClient.fetchAvailableModels(activeFreeLlm.baseUrl, activeFreeLlm.apiKey)) {
++                    is FreeLlmModelsResult.Success -> _state.update {
++                        it.copy(
++                            apiPingStatus = ApiPingStatus.OK,
++                            apiPingMessage = "FreeLLMAPI ready · ${result.toolCapableCount} tool-capable of ${result.rawCount} models (${result.durationMs}ms)",
++                            freeLlmModels = result.models,
++                            freeLlmModelsRawCount = result.rawCount,
++                            freeLlmModelsFilteredOutCount = result.filteredOutCount,
++                            freeLlmModelsError = null,
++                        )
++                    }
++                    is FreeLlmModelsResult.Failure -> _state.update {
++                        it.copy(
++                            apiPingStatus = ApiPingStatus.FAILED,
++                            apiPingMessage = result.message,
++                            freeLlmModelsError = result.message,
++                        )
++                    }
++                }
++            }
++            return
++        }
+         val profile = _state.value.provider
+         if (_state.value.agentKind == AgentKind.CLAUDE_CODE && profile.kind == ProviderKind.CLAUDE) {
+             testClaudeSubscription(profile)
+@@ -3113,7 +3478,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      fun testAntigravityConnection() {
          if (_state.value.agentKind != AgentKind.ANTIGRAVITY || _state.value.agentUpdating == AgentKind.ANTIGRAVITY) return
          if (_state.value.apiPingStatus == ApiPingStatus.PINGING) return
@@ -1225,7 +3141,26 @@ index fe4ecf6..df466f3 100644
              _state.update {
                  it.copy(
                      apiPingStatus = ApiPingStatus.FAILED,
-@@ -3141,6 +3334,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+@@ -3125,11 +3490,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+         _state.update { it.copy(apiPingStatus = ApiPingStatus.PINGING, apiPingMessage = str(R.string.vm_antigravity_hello)) }
+         viewModelScope.launch {
+             val result = runCatching { antigravityRuntime.hello() }
+-            result.onSuccess {
++            result.onSuccess { reply ->
++                val detail = if (freeLlmConfigFor(AgentKind.ANTIGRAVITY) != null && reply.contains('·')) {
++                    "FreeLLMAPI OK: $reply"
++                } else {
++                    str(R.string.vm_antigravity_working)
++                }
+                 _state.update {
+                     it.copy(
+                         apiPingStatus = ApiPingStatus.OK,
+-                        apiPingMessage = str(R.string.vm_antigravity_working),
++                        apiPingMessage = detail,
+                     )
+                 }
+             }.onFailure { error ->
+@@ -3141,6 +3511,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      }
  
      private fun helloFailureMessage(raw: String): String {
@@ -1236,7 +3171,7 @@ index fe4ecf6..df466f3 100644
          val value = raw.replace(Regex("\\s+"), " ").trim()
          return when {
              value.contains("not installed", true) -> str(R.string.vm_antigravity_cli_missing)
-@@ -4937,8 +5134,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+@@ -4937,8 +5311,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
              _state.update { it.copy(toastMessage = it.agentUpdateMessage) }
              return
          }
@@ -1246,7 +3181,7 @@ index fe4ecf6..df466f3 100644
              _state.update { it.copy(toastMessage = str(R.string.vm_antigravity_signin_before_task)) }
              return
          }
-@@ -5247,6 +5443,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+@@ -5247,6 +5620,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                  _state.value.isRunning &&
                  (_state.value.activeSessionId == null || _state.value.activeSessionId == event.sessionId)
          if (event is RuntimeEvent.SessionFailed && _state.value.agentKind == AgentKind.ANTIGRAVITY &&
@@ -1254,7 +3189,15 @@ index fe4ecf6..df466f3 100644
              event.reason == com.jarves.mh.runtime.ANTIGRAVITY_SIGN_IN_MESSAGE) {
              // Only a confirmed sign-in failure clears the saved account; quota or model
              // errors that merely mention authentication no longer sign the user out (#95).
-@@ -5676,7 +5873,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+@@ -5499,6 +5873,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+     private fun retryWithNextApiKey(event: RuntimeEvent.SessionFailed): Boolean {
+         val current = _state.value
+         if (current.agentKind == AgentKind.ANTIGRAVITY) return false
++        if (freeLlmConfigFor(current.agentKind) != null) return false
+         if (!current.isRunning || current.activeSessionId != event.sessionId) return false
+         if (!isApiKeyFailure(event.reason)) return false
+         val request = activeRuntimeRequest ?: return false
+@@ -5676,7 +6051,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
          private const val MEMORY_PRESSURE_TERMINAL_LINES = 20
          private const val MEMORY_PRESSURE_LOGCAT_LINES = 500
          private const val MEMORY_PRESSURE_TEXT_CHARS = 64 * 1024
@@ -1263,7 +3206,7 @@ index fe4ecf6..df466f3 100644
          private const val MAX_ATTACHMENTS_PER_MESSAGE = 5
          private const val MAX_PROCESS_OUTPUT_BYTES = 512 * 1024
          private const val ANTIGRAVITY_MODELS_TIMEOUT_MS = 90_000L
-@@ -5704,9 +5901,34 @@ internal fun parseAntigravityModelList(lines: Sequence<String>): List<String> {
+@@ -5704,9 +6079,34 @@ internal fun parseAntigravityModelList(lines: Sequence<String>): List<String> {
      return lines.mapNotNull { raw ->
          val line = raw.trim().trimStart('*', '-', '•', '>', '·', ' ', '\t').trim()
          if (line.isEmpty() || line.endsWith(":") || line.startsWith("error", ignoreCase = true)) return@mapNotNull null
@@ -1300,7 +3243,7 @@ index fe4ecf6..df466f3 100644
              }
      }.distinct().toList()
  }
-@@ -5725,7 +5947,7 @@ internal fun gitCommitAndPushScript(message: String, ghPath: String): String {
+@@ -5725,7 +6125,7 @@ internal fun gitCommitAndPushScript(message: String, ghPath: String): String {
            "${'$'}gh" auth setup-git >/dev/null 2>&1 || true
            login=${'$'}("${'$'}gh" api user --jq .login 2>/dev/null || true)
          fi
@@ -1310,7 +3253,7 @@ index fe4ecf6..df466f3 100644
          git add -A || exit 1
          if git diff --cached --quiet; then
 diff --git a/app/src/main/java/com/jarves/mh/ui/PocketDevApp.kt b/app/src/main/java/com/jarves/mh/ui/PocketDevApp.kt
-index 649d01d..5674a33 100644
+index 649d01d..b3b0bf1 100644
 --- a/app/src/main/java/com/jarves/mh/ui/PocketDevApp.kt
 +++ b/app/src/main/java/com/jarves/mh/ui/PocketDevApp.kt
 @@ -34,6 +34,7 @@ import androidx.compose.animation.core.keyframes
@@ -1364,7 +3307,7 @@ index 649d01d..5674a33 100644
 +            Text("Antigravity via FreeLLMAPI", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
              Text(
 -                stringResource(R.string.ws_agy_connect_desc),
-+                "Paste your Termux FreeLLMAPI unified key to use Antigravity without Google sign-in.",
++                "Paste your Termux FreeLLMAPI unified key to use Antigravity, Claude Code & DeepSeek without separate sign-ins.",
                  color = MaterialTheme.colorScheme.onSurfaceVariant,
              )
 -            when (state.antigravityAuth.status) {
@@ -1581,16 +3524,19 @@ index 649d01d..5674a33 100644
                      }
                  },
                  actions = {
-@@ -2599,6 +2678,8 @@ private fun RootScreenHost(
+@@ -2599,6 +2678,11 @@ private fun RootScreenHost(
                      onRefreshAntigravityModels = viewModel::refreshAntigravityModels,
                      onSetAntigravityModel = viewModel::setAntigravityModel,
                      onSetAntigravityEffort = viewModel::setAntigravityEffort,
 +                    onSaveAntigravityApiKey = viewModel::saveAntigravityApiKeyConfig,
 +                    onClearAntigravityApiKey = viewModel::clearAntigravityApiKey,
++                    onRefreshFreeLlmModels = viewModel::refreshFreeLlmModels,
++                    onSetFreeLlmModel = viewModel::setFreeLlmModel,
++                    onSetFreeLlmEnabledForAgent = viewModel::setFreeLlmEnabledForAgent,
                      onOpenMcpServers = onOpenMcpServers,
                  )
                  RootScreen.SETTINGS -> SettingsScreen(
-@@ -3678,7 +3759,7 @@ private fun ProjectsScreen(
+@@ -3678,7 +3762,7 @@ private fun ProjectsScreen(
          topBar = {
              TopAppBar(
                  modifier = Modifier.padding(top = 8.dp),
@@ -1599,7 +3545,7 @@ index 649d01d..5674a33 100644
                  colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
              )
          },
-@@ -3844,7 +3925,7 @@ private fun ProjectsScreen(
+@@ -3844,7 +3928,7 @@ private fun ProjectsScreen(
                              }
                              Spacer(Modifier.width(12.dp))
                              Column(Modifier.weight(1f)) {
@@ -1608,7 +3554,7 @@ index 649d01d..5674a33 100644
                                  Text(stringResource(R.string.ws_update_ready), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                              }
                              Text(stringResource(R.string.ws_update), color = PocketOrange, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-@@ -7589,29 +7670,27 @@ private fun EmptyState(icon: ImageVector, title: String, body: String) {
+@@ -7589,29 +7673,27 @@ private fun EmptyState(icon: ImageVector, title: String, body: String) {
  @Composable
  private fun BrandMark(modifier: Modifier = Modifier, compact: Boolean = false) {
      val size = if (compact) 32.dp else 50.dp
@@ -1645,10 +3591,31 @@ index 649d01d..5674a33 100644
      }
  }
 diff --git a/app/src/main/java/com/jarves/mh/ui/SettingsScreenModern.kt b/app/src/main/java/com/jarves/mh/ui/SettingsScreenModern.kt
-index 074c2af..8d87c79 100644
+index 074c2af..25c6030 100644
 --- a/app/src/main/java/com/jarves/mh/ui/SettingsScreenModern.kt
 +++ b/app/src/main/java/com/jarves/mh/ui/SettingsScreenModern.kt
-@@ -527,7 +527,7 @@ fun SettingsScreen(
+@@ -458,6 +458,20 @@ fun SettingsScreen(
+                         stringResource(R.string.runtime_active_agent),
+                         state.agentKind.localizedTitle() + if (state.installedAgentVersions.containsKey(state.agentKind)) "" else " · " + stringResource(R.string.st_not_installed),
+                     )
++                    RuntimeInfoRow(
++                        "FreeLLMAPI Pool",
++                        if (state.antigravityApiKeyConfigured) {
++                            "${state.antigravityBaseUrl} · ${com.jarves.mh.runtime.freeLlmModelDisplayName(state.freeLlmSelectedModel, state.freeLlmModels)}"
++                        } else {
++                            "Not configured (configure in Agent tab)"
++                        },
++                    )
++                    state.lastRoutedModel?.takeIf(String::isNotBlank)?.let { routed ->
++                        val timing = state.lastRoutedDurationMs?.let { ms ->
++                            if (ms >= 1_000L) " · %.1fs".format(ms / 1_000.0) else " · ${ms}ms"
++                        }.orEmpty()
++                        RuntimeInfoRow("Last model answered", "$routed$timing")
++                    }
+                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                     Text(
+                         stringResource(R.string.runtime_installed_agents),
+@@ -527,7 +541,7 @@ fun SettingsScreen(
                          Icon(Icons.Default.Settings, null, Modifier.size(20.dp), tint = PocketOrange)
                          Spacer(Modifier.width(12.dp))
                          Column(Modifier.weight(1f)) {
@@ -3054,3 +5021,311 @@ index 508df37..4a40b7a 100644
 +        )
 +    }
  }
+diff --git a/app/src/test/java/com/jarves/mh/runtime/FreeLlmApiTest.kt b/app/src/test/java/com/jarves/mh/runtime/FreeLlmApiTest.kt
+new file mode 100644
+index 0000000..b38a6b0
+--- /dev/null
++++ b/app/src/test/java/com/jarves/mh/runtime/FreeLlmApiTest.kt
+@@ -0,0 +1,302 @@
++package com.jarves.mh.runtime
++
++import com.jarves.mh.model.ProviderKind
++import com.jarves.mh.model.ProviderProfile
++import java.io.BufferedInputStream
++import java.io.ByteArrayInputStream
++import java.io.BufferedReader
++import java.io.InputStreamReader
++import java.net.HttpURLConnection
++import java.net.InetAddress
++import java.net.ServerSocket
++import java.net.URL
++import java.util.concurrent.atomic.AtomicReference
++import org.json.JSONObject
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class FreeLlmApiTest {
++    @Test
++    fun `normalizeFreeLlmBaseUrl strips trailing api suffixes and adds scheme`() {
++        assertEquals("http://127.0.0.1:3001", normalizeFreeLlmBaseUrl("http://127.0.0.1:3001/v1beta/"))
++        assertEquals("http://127.0.0.1:3001", normalizeFreeLlmBaseUrl("127.0.0.1:3001/v1"))
++        assertEquals("http://127.0.0.1:3001", normalizeFreeLlmBaseUrl("http://127.0.0.1:3001/anthropic"))
++        assertEquals("http://127.0.0.1:3001", normalizeFreeLlmBaseUrl("http://127.0.0.1:3001/v1/messages"))
++        assertEquals(DEFAULT_FREELLMAPI_BASE_URL, normalizeFreeLlmBaseUrl("   "))
++    }
++
++    @Test
++    fun `isLocalFreeLlmBaseUrl matches loopback only`() {
++        assertTrue(isLocalFreeLlmBaseUrl("http://127.0.0.1:3001"))
++        assertTrue(isLocalFreeLlmBaseUrl("localhost:3001/v1"))
++        assertTrue(isLocalFreeLlmBaseUrl("http://[::1]:3001"))
++        assertFalse(isLocalFreeLlmBaseUrl("https://example.com"))
++        assertFalse(isLocalFreeLlmBaseUrl("http://192.168.1.5:3001"))
++    }
++
++    @Test
++    fun `model parser parses capabilities status context and deduplicates`() {
++        val json = """
++            {
++              "data": [
++                {
++                  "id": "groq/llama-3.3-70b-versatile",
++                  "display_name": "Llama 3.3 70B",
++                  "owned_by": "groq",
++                  "supportsTools": true,
++                  "supportsVision": false,
++                  "context_window": 131072,
++                  "execution_status": "ready"
++                },
++                {
++                  "id": "openrouter/chat-only-model",
++                  "display_name": "Chat Only",
++                  "owned_by": "openrouter",
++                  "supports_tools": false,
++                  "execution_status": "ready"
++                },
++                {
++                  "id": "nvidia/caps-tools-model",
++                  "display_name": "Caps Tools",
++                  "capabilities": { "tools": true },
++                  "execution_status": "available"
++                },
++                {
++                  "id": "offline/broken",
++                  "display_name": "Broken",
++                  "supportsTools": true,
++                  "execution_status": "unavailable"
++                },
++                {
++                  "id": "groq/llama-3.3-70b-versatile",
++                  "display_name": "Duplicate",
++                  "supportsTools": true
++                }
++              ]
++            }
++        """.trimIndent()
++        val parsed = FreeLlmModelParser.parse(json, availableOnly = true)
++        assertEquals(3, parsed.size)
++        val filtered = toolCapableAgentModels(parsed)
++        assertEquals(
++            listOf("nvidia/caps-tools-model", "groq/llama-3.3-70b-versatile"),
++            filtered.map { it.id },
++        )
++        val llama = filtered.first { it.id == "groq/llama-3.3-70b-versatile" }
++        assertEquals("groq", llama.provider)
++        assertEquals(131072, llama.contextWindow)
++        assertEquals(true, llama.supportsTools)
++        assertEquals(false, llama.supportsVision)
++    }
++
++    @Test
++    fun `toolCapableAgentModels keeps all models when server omits tool metadata`() {
++        val models = listOf(
++            FreeLlmModel(id = "model-a", displayName = "Model A", supportsTools = null),
++            FreeLlmModel(id = "model-b", displayName = "Model B", supportsTools = null),
++        )
++        assertEquals(2, toolCapableAgentModels(models).size)
++    }
++
++    @Test
++    fun `routing presets expose default smartest fastest cheapest`() {
++        assertEquals(
++            listOf("auto", "auto:smart", "auto:fast", "auto:cheap"),
++            FREELLMAPI_ROUTING_PRESETS.map { it.id },
++        )
++        assertEquals("Default (auto)", freeLlmModelDisplayName("auto"))
++        assertEquals("Smartest (auto:smart)", freeLlmModelDisplayName("auto:smart"))
++        assertEquals("Fastest (auto:fast)", freeLlmModelDisplayName("auto:fast"))
++        assertEquals("Cheapest (auto:cheap)", freeLlmModelDisplayName("auto:cheap"))
++    }
++
++    @Test
++    fun `freeLlmSmallModel uses auto fast for auto modes and preserves pinned models`() {
++        assertEquals("auto:fast", freeLlmSmallModel("auto"))
++        assertEquals("auto:fast", freeLlmSmallModel("auto:smart"))
++        assertEquals("auto:fast", freeLlmSmallModel("auto:cheap"))
++        assertEquals("auto:fast", freeLlmSmallModel("auto:fast"))
++        assertEquals("groq/llama-3.3-70b-versatile", freeLlmSmallModel("groq/llama-3.3-70b-versatile"))
++    }
++
++    @Test
++    fun `rewriteGeminiPath encodes colons and slashes and preserves query`() {
++        assertEquals(
++            "/v1beta/models/auto:streamGenerateContent?alt=sse",
++            FreeLlmRequestRewriter.rewriteGeminiPath(
++                "/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse",
++                "auto",
++            ),
++        )
++        assertEquals(
++            "/v1beta/models/auto%3Asmart:streamGenerateContent?alt=sse",
++            FreeLlmRequestRewriter.rewriteGeminiPath(
++                "/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse",
++                "auto:smart",
++            ),
++        )
++        assertEquals(
++            "/v1beta/models/groq%2Fllama-3.3-70b-versatile:generateContent",
++            FreeLlmRequestRewriter.rewriteGeminiPath(
++                "/v1beta/models/google/gemini-2.5-pro:generateContent",
++                "groq/llama-3.3-70b-versatile",
++            ),
++        )
++    }
++
++    @Test
++    fun `rewriteJsonModel rewrites main and haiku small models`() {
++        val mainBody = JSONObject().put("model", "claude-sonnet-4-6").put("messages", org.json.JSONArray()).toString()
++        val (rewrittenMain, chosenMain) = FreeLlmRequestRewriter.rewriteJsonModel(
++            mainBody.toByteArray(),
++            selectedModel = "auto:smart",
++            useSmallModelForFastHints = true,
++        )
++        assertEquals("auto:smart", chosenMain)
++        assertEquals("auto:smart", JSONObject(rewrittenMain.decodeToString()).getString("model"))
++
++        val smallBody = JSONObject().put("model", "claude-3-5-haiku-20241022").toString()
++        val (rewrittenSmall, chosenSmall) = FreeLlmRequestRewriter.rewriteJsonModel(
++            smallBody.toByteArray(),
++            selectedModel = "auto:smart",
++            useSmallModelForFastHints = true,
++        )
++        assertEquals("auto:fast", chosenSmall)
++        assertEquals("auto:fast", JSONObject(rewrittenSmall.decodeToString()).getString("model"))
++    }
++
++    @Test
++    fun `readChunkedBody decodes multiple chunks`() {
++        val raw = "5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n".toByteArray()
++        val decoded = FreeLlmRequestRewriter.readChunkedBody(BufferedInputStream(ByteArrayInputStream(raw)), 1024)
++        assertEquals("hello world", decoded.decodeToString())
++    }
++
++    @Test
++    fun `antigravityCommand omits model flag in freeLlmMode`() {
++        val cmd = antigravityCommand("Gemini 4 Neon (High)", "high", null, freeLlmMode = true)
++        assertFalse("--model" in cmd)
++        assertFalse("--effort" in cmd)
++        val oauthCmd = antigravityCommand("Gemini 4 Neon (High)", "high", null, freeLlmMode = false)
++        assertTrue("--model" in oauthCmd)
++    }
++
++    @Test
++    fun `RuntimeLaunchConfigBuilder sets both main and small fast model`() {
++        val config = RuntimeLaunchConfigBuilder.build(
++            ProviderProfile(ProviderKind.CUSTOM, "http://127.0.0.1:4000", "auto:smart", hasSecret = true),
++            authToken = "mh-proxy-test",
++            smallModel = "auto:fast",
++        )
++        assertEquals("auto:smart", config.environment["ANTHROPIC_MODEL"])
++        assertEquals("auto:fast", config.environment["ANTHROPIC_SMALL_FAST_MODEL"])
++        assertEquals("auto:fast", config.environment["ANTHROPIC_SMALL_MODEL"])
++        assertEquals("auto:fast", config.environment["ANTHROPIC_FAST_MODEL"])
++        assertEquals("auto:fast", config.environment["ANTHROPIC_DEFAULT_HAIKU_MODEL"])
++    }
++
++    @Test
++    fun `DshRouteMapper configures openai-completions for FreeLLMAPI proxy`() {
++        val route = DshRouteMapper.forFreeLlm("http://127.0.0.1:41234", "auto:fast")
++        assertEquals("mh-freellmapi", route.name)
++        assertEquals("openai-completions", route.custom?.api)
++        assertEquals("http://127.0.0.1:41234/v1", route.custom?.baseUrl)
++        val yaml = buildDshSettings(route, ProviderProfile(ProviderKind.CUSTOM, "http://127.0.0.1:41234/v1", "auto:fast"))
++        assertTrue("api: openai-completions" in yaml)
++        assertTrue("baseURL: 'http://127.0.0.1:41234/v1'" in yaml)
++        assertTrue("id: 'auto:fast'" in yaml)
++    }
++
++    @Test
++    fun `FreeLlmApiProxy enforces session token rewrites gemini path and reports routed model`() {
++        val seenPath = AtomicReference("")
++        val seenAuth = AtomicReference("")
++        val upstream = ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"))
++        val upstreamThread = Thread {
++            runCatching {
++                upstream.accept().use { socket ->
++                    val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
++                    seenPath.set(reader.readLine().orEmpty())
++                    var contentLength = 0
++                    while (true) {
++                        val line = reader.readLine() ?: break
++                        if (line.isEmpty()) break
++                        if (line.startsWith("Authorization:", ignoreCase = true)) {
++                            seenAuth.set(line.substringAfter(':').trim())
++                        }
++                        if (line.startsWith("Content-Length:", ignoreCase = true)) {
++                            contentLength = line.substringAfter(':').trim().toIntOrNull() ?: 0
++                        }
++                    }
++                    if (contentLength > 0) {
++                        val buf = CharArray(contentLength)
++                        var read = 0
++                        while (read < contentLength) {
++                            val n = reader.read(buf, read, contentLength - read)
++                            if (n < 0) break
++                            read += n
++                        }
++                    }
++                    val resp = "data: {\"ok\":true}\n\n".toByteArray()
++                    socket.getOutputStream().write(
++                        (
++                            "HTTP/1.1 200 OK\r\n" +
++                                "Content-Type: text/event-stream\r\n" +
++                                "X-Routed-Via: groq/llama-3.3-70b-versatile\r\n" +
++                                "X-Fallback-Attempts: 1\r\n" +
++                                "Content-Length: ${resp.size}\r\n\r\n"
++                            ).toByteArray() + resp,
++                    )
++                    socket.getOutputStream().flush()
++                }
++            }
++        }.apply { isDaemon = true; start() }
++
++        val routedRef = AtomicReference<RoutedResponseInfo?>(null)
++        FreeLlmApiProxy(
++            upstreamBaseUrl = "http://127.0.0.1:${upstream.localPort}",
++            upstreamApiKey = "freellmapi-real-secret-value",
++            selectedModel = { "auto:smart" },
++            onRouted = { routedRef.set(it) },
++        ).start().use { proxy ->
++            // Unauthorized request must be rejected.
++            val badConn = (URL("${proxy.url}/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse").openConnection() as HttpURLConnection).apply {
++                requestMethod = "POST"
++                doOutput = true
++                setRequestProperty("x-goog-api-key", "wrong-token")
++            }
++            badConn.outputStream.use { it.write("{}".toByteArray()) }
++            assertEquals(401, badConn.responseCode)
++            badConn.disconnect()
++
++            // Authorized request rewrites path, replaces auth header, streams body, and reports X-Routed-Via.
++            val goodConn = (URL("${proxy.url}/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse").openConnection() as HttpURLConnection).apply {
++                requestMethod = "POST"
++                doOutput = true
++                setRequestProperty("Content-Type", "application/json")
++                setRequestProperty("x-goog-api-key", proxy.token)
++            }
++            goodConn.outputStream.use { it.write("{\"contents\":[]}".toByteArray()) }
++            assertEquals(200, goodConn.responseCode)
++            val responseText = goodConn.inputStream.bufferedReader().use { it.readText() }
++            assertTrue(responseText.contains("\"ok\":true"))
++            goodConn.disconnect()
++        }
++        upstreamThread.join(3_000)
++        upstream.close()
++
++        assertTrue(seenPath.get().startsWith("POST /v1beta/models/auto%3Asmart:streamGenerateContent?alt=sse"))
++        assertEquals("Bearer freellmapi-real-secret-value", seenAuth.get())
++        assertEquals("groq/llama-3.3-70b-versatile", routedRef.get()?.routedVia)
++        assertEquals(1, routedRef.get()?.fallbackAttempts)
++    }
++
++    @Test
++    fun `redactSecrets masks proxy session tokens`() {
++        val redacted = redactSecrets("x-goog-api-key: mh-proxy-abc123XYZ")
++        assertFalse("abc123XYZ" in redacted)
++        assertTrue("••••" in redacted)
++    }
++}

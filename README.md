@@ -78,3 +78,14 @@ Not affiliated with Google.
   hyphenated display name parsing, `xhigh` effort toast label, HTTP 401/429
   word-boundary matching, `CancellationException` handling, onboarding
   non-local URL warning, and tag-based release publishing in preview mode.
+- v0.2.3: shared FreeLLMAPI pool config (one URL + Keystore-encrypted key +
+  model picker) across **Antigravity CLI**, **Claude Code**, and **DeepSeek
+  Harness** with per-agent toggle to keep native sign-in/provider options;
+  real model discovery from `GET /v1/models?available=true` with search,
+  refresh, count, tool-capability filtering, and real errors (no Gemini
+  fallback); routing presets (`auto`, `auto:smart`, `auto:fast`, `auto:cheap`)
+  plus specific models; loopback `FreeLlmApiProxy` with per-session token auth,
+  chunked request decoding, streaming SSE passthrough, Gemini path rewriting
+  (omits `--model` in `agy` FreeLLMAPI mode), Anthropic `/v1/messages` main +
+  small/fast model routing, DeepSeek `openai-completions` routing, and
+  `X-Routed-Via` + latency display showing which model answered.
